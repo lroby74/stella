@@ -30,6 +30,9 @@ using json = nlohmann::json;
 #ifdef GUI_SUPPORT
   #include "DialogContainer.hxx"
 #endif
+#if defined(RETRON77)
+  #include "FrameBuffer.hxx"
+#endif
 
 #if defined(BSPF_MACOS) || defined(MACOS_KEYS)
 static constexpr int MOD3 = KBDM_GUI;
@@ -544,6 +547,27 @@ void PhysicalKeyboardHandler::handleEvent(StellaKey key, StellaMod mod,
 #endif
 
   const EventHandlerState estate = myHandler.state();
+
+#if defined(RETRON77)
+  // Il pulsante posteriore marcato "COLOR / B-W" puo' accendere e spegnere la
+  // riga con la temperatura del SoC, ma SOLO se qualcuno l'ha chiesto dal menu
+  // OC settings. Di serie no: quell'interruttore serve davvero in parecchi
+  // giochi (Starmaster apre la mappa galattica, Space Shuttle accende i
+  // propulsori, Solaris ribalta l'orizzonte, Secret Quest, Cosmic Ark,
+  // Ghost Manor, Bump 'n' Jump...). La temperatura resta comunque raggiungibile
+  // dal menu Commands, che non toglie niente a nessuno.
+  //
+  // Si intercetta qui invece di rimappare la tabella: le mappature restano
+  // salvate nel database delle impostazioni, quindi una scheda gia' in uso
+  // continuerebbe a portarsi dietro quella vecchia.
+  if(key == KBDK_F4 && estate == EventHandlerState::EMULATION &&
+     myOSystem.settings().getBool("r77.temphotkey"))
+  {
+    if(pressed && !repeated)
+      myOSystem.frameBuffer().toggleTempOverlay();
+    return;
+  }
+#endif
 
   // special handling for CompuMate in emulation modes
   if ((estate == EventHandlerState::EMULATION || estate == EventHandlerState::PAUSE) &&

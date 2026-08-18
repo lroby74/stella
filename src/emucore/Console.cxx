@@ -656,6 +656,11 @@ FBInitStatus Console::initializeVideo(bool full)
 
     myOSystem.frameBuffer().showFrameStats(
       myOSystem.settings().getBool(devSettings ? "dev.stats" : "plr.stats"));
+
+  #if defined(RETRON77)
+    myOSystem.frameBuffer().showTempOverlay(
+      myOSystem.settings().getBool("r77.temp"));
+  #endif
   }
   return fbstatus;
 }
@@ -852,6 +857,25 @@ void Console::setControllers(const string& romMd5)
           !swappedPorts ? Controller::Jack::Left : Controller::Jack::Right, myOSystem.settings());
       rightType = ControllerDetector::detectType(image, size, rightType,
           !swappedPorts ? Controller::Jack::Right : Controller::Jack::Left, myOSystem.settings());
+
+      // MODIFICA LOCALE (non e' Stella ufficiale).
+      //
+      // Un QuadTari senza sotto-controller indicati diventa "due joystick",
+      // e la SaveKey sparisce. Se il gioco contiene anche il codice della
+      // SaveKey, la coppia giusta e' joystick (secondo giocatore) + SaveKey.
+      // Se l'utente li ha gia' scelti a mano, non si tocca niente.
+      const Controller::Jack rightJack =
+          !swappedPorts ? Controller::Jack::Right : Controller::Jack::Left;
+
+      if(rightType == Controller::Type::QuadTari &&
+         myProperties.get(PropType::Controller_Right1).empty() &&
+         myProperties.get(PropType::Controller_Right2).empty() &&
+         ControllerDetector::hasSaveKeyCode(image, size, rightJack))
+      {
+        myProperties.set(PropType::Controller_Right1, "JOYSTICK");
+        myProperties.set(PropType::Controller_Right2, "SAVEKEY");
+        Logger::debug("QuadTari con SaveKey: joystick + SaveKey sulla porta destra");
+      }
     }
 
     unique_ptr<Controller>

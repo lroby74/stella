@@ -188,20 +188,28 @@ Bankswitch::Type CartDetector::autodetectType(const ByteBuffer& image, size_t si
   }
   else if(size == 128_KB)
   {
+    // MODIFICA LOCALE (non e' Stella ufficiale).
+    //
+    // Qui il CDF veniva provato DOPO il 3F, che e' un'euristica larga (conta
+    // le scritture su $3F) e si prendeva le immagini CDFJ+ da 128 KB: Turbo
+    // Arcade veniva riconosciuta come "3F (512K Tigervision)" e non partiva.
+    // Nel ramo dei 64 KB, poche righe piu' su, il CDF e' gia' provato subito
+    // dopo il 3EX: qui si fa lo stesso, cosi' i due rami concordano.
+    //
+    // Tolta anche la seconda chiamata a isProbablyCDF che c'era piu' in
+    // basso: era irraggiungibile, perche' identica alla prima.
     if(isProbably3EX(image, size))
       type = Bankswitch::Type::_3EX;
+    else if(isProbablyCDF(image, size))
+      type = Bankswitch::Type::_CDF;
     else if(isProbably3E(image, size))
       type = Bankswitch::Type::_3E;
     else if(isProbablyDF(image, size, type))
       ; // type has been set directly in the function
     else if(isProbably3F(image, size))
       type = Bankswitch::Type::_3F;
-    else if (isProbablyCDF(image, size))
-      type = Bankswitch::Type::_CDF;
     else if(isProbably4A50(image, size))
       type = Bankswitch::Type::_4A50;
-    else if(isProbablyCDF(image, size))
-      type = Bankswitch::Type::_CDF;
     else /*if(isProbablySB(image, size))*/
       type = Bankswitch::Type::_SB;
   }

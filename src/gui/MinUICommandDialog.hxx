@@ -57,6 +57,10 @@ class MinUICommandDialog : public Dialog
     ButtonWidget* myTVFormatButton{nullptr};
     ButtonWidget* myStretchButton{nullptr};
     ButtonWidget* myPhosphorButton{nullptr};
+  #if defined(RETRON77)
+    // Retron 77: accende la riga con la temperatura del SoC sopra il gioco.
+    ButtonWidget* myTempButton{nullptr};
+  #endif
 
     unique_ptr<Dialog> myDialog;
 
@@ -79,7 +83,8 @@ class MinUICommandDialog : public Dialog
       kPhosphorCmd   = 'Cpho',
       kSettings      = 'Cscn',
       kFry           = 'Cfry',
-      kExitGameCmd   = 'Cext'
+      kExitGameCmd   = 'Cext',
+      kTempCmd       = 'Ctmp'
     };
 
   private:

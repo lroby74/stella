@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "SettingsR77.hxx"
+#include "R77Hardware.hxx"
 
 /**
   The Retron77 system is a locked-down, set piece of hardware.

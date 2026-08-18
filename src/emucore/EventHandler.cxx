@@ -47,6 +47,9 @@
 #include "MouseControl.hxx"
 #include "PNGLibrary.hxx"
 #include "TIASurface.hxx"
+#if defined(RETRON77)
+  #include "R77Hardware.hxx"
+#endif
 
 #include "EventHandler.hxx"
 
@@ -2664,6 +2667,16 @@ void EventHandler::enterPlayBackMode()
 void EventHandler::setState(EventHandlerState state)
 {
   myState = state;
+
+#if defined(RETRON77)
+  // Retron 77: nei menu la CPU non serve veloce. Si tiene bassa li' e si
+  // rimette a quella scelta appena riparte l'emulazione. E' un cambio netto e
+  // prevedibile, non un governor che indovina: qui sappiamo con certezza se
+  // c'e' un gioco in corso o no.
+  R77Hardware::applyCpuForPlaying(state == EventHandlerState::EMULATION ||
+                                  state == EventHandlerState::PLAYBACK ||
+                                  state == EventHandlerState::TIMEMACHINE);
+#endif
 
   // Normally, the usage of modifier keys is determined by 'modcombo'
   // For certain ROMs it may be forced off, whatever the setting

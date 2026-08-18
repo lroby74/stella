@@ -59,10 +59,20 @@ Controller::Type ControllerDetector::autodetectPort(
   // default type joystick
   Controller::Type type = Controller::Type::Joystick;
 
-  if(isProbablySaveKey(image, size, port))
-    type = Controller::Type::SaveKey;
-  else if(isProbablyQuadTari(image, size, port))
+  // MODIFICA LOCALE (non e' Stella ufficiale).
+  //
+  // Qui l'originale provava PRIMA la SaveKey. Ma i giochi che usano il
+  // QuadTari per far giocare in due tenendo la SaveKey sulla stessa porta
+  // contengono per forza tutte e due le firme, e vinceva sempre la SaveKey:
+  // i punteggi si salvavano, il secondo giocatore non rispondeva.
+  //
+  // Provando prima il QuadTari cambia solo quel caso: chi ha la sola SaveKey
+  // resta SaveKey, chi ha il solo QuadTari resta QuadTari. I due
+  // sotto-controller li imposta Console::setControllers.
+  if(isProbablyQuadTari(image, size, port))
     type = Controller::Type::QuadTari;
+  else if(isProbablySaveKey(image, size, port))
+    type = Controller::Type::SaveKey;
   else if(usesJoystickButton(image, size, port))
   {
     if(isProbablyTrakBall(image, size))
@@ -612,6 +622,14 @@ bool ControllerDetector::isProbablyAmigaMouse(const ByteBuffer& image, size_t si
       return true;
 
   return false;
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// Aggiunta locale: apre isProbablySaveKey a chi sta fuori.
+bool ControllerDetector::hasSaveKeyCode(const ByteBuffer& image, size_t size,
+                                        const Controller::Jack port)
+{
+  return isProbablySaveKey(image, size, port);
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

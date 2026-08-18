@@ -62,7 +62,8 @@ class OptionsDialog : public Dialog
       kDevelopCmd  = 'DEVL',
       kHelpCmd     = 'HELP',
       kAboutCmd    = 'ABOU',
-      kExitCmd     = 'EXIM'
+      kExitCmd     = 'EXIM',
+      kOverclkCmd  = 'OVCL'
     };
 
   private:

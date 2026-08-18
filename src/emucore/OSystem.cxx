@@ -42,6 +42,12 @@
   #include "Widget.hxx"
 #endif
 
+#if defined(RETRON77)
+  #include <iomanip>
+  #include "EmulationTiming.hxx"
+  #include "R77Hardware.hxx"
+#endif
+
 #include "FSNode.hxx"
 #include "MD5.hxx"
 #include "Cart.hxx"
@@ -500,6 +506,12 @@ string OSystem::createConsole(const FilesystemNode& rom, const string& md5sum,
     myEventHandler->handleConsoleStartupEvents();
     myConsole->riot().update();
 
+  #if defined(RETRON77)
+    // Metro per confrontare compilazioni e clock diversi sul silicio vero.
+    // Spento se "r77.bench" e' 0, che e' il valore normale.
+    runBenchmark();
+  #endif
+
     #ifdef DEBUGGER_SUPPORT
       if(mySettings->getBool("debug"))
         myEventHandler->enterDebugMode();
@@ -915,6 +927,54 @@ double OSystem::dispatchEmulation(EmulationWorker& emulationWorker)
   return static_cast<double>(totalCycles) /
       static_cast<double>(timing.cyclesPerSecond());
 }
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+#if defined(RETRON77)
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void OSystem::runBenchmark()
+{
+  // Si legge dal file sulla scheda a ogni giro, NON dalle impostazioni di
+  // Stella. Quelle vengono ricaricate dal database della microSD subito dopo
+  // che SettingsR77 le ha impostate, e il valore letto dal file di testo
+  // veniva rimpiazzato dallo zero memorizzato: funzionava una volta sola, su
+  // una scheda senza database, e mai piu'.
+  const int frames = R77Hardware::benchFrames();
+  if(frames <= 0 || !myConsole) return;
+
+  TIA& tia = myConsole->tia();
+  const uInt32 cyclesPerFrame = myConsole->emulationTiming().cyclesPerFrame();
+
+  // Qualche fotogramma buttato via: il primo giro di una cartuccia ARM fa
+  // lavori che non si ripetono, e falserebbe la media.
+  for(int i = 0; i < 30; ++i)
+    tia.update(cyclesPerFrame);
+
+  const auto start = high_resolution_clock::now();
+  for(int i = 0; i < frames; ++i)
+    tia.update(cyclesPerFrame);
+  const auto stop = high_resolution_clock::now();
+
+  const double seconds =
+    duration_cast<duration<double>>(stop - start).count();
+
+  ostringstream msg;
+  msg << "BENCH " << frames << " frames in "
+      << std::fixed << std::setprecision(2) << seconds << " s = "
+      << std::setprecision(1) << (seconds > 0 ? frames / seconds : 0)
+      << " fps";
+
+  Logger::info(msg.str());
+
+  // Il gioco e' stato fatto correre al buio: si riparte da zero, altrimenti
+  // ci si ritroverebbe a meta' partita.
+  myConsole->system().reset();
+
+  // Riga fissa sopra quella della temperatura, non un messaggio a scomparsa:
+  // su un televisore a tubo l'overscan puo' mangiare il bordo dello schermo,
+  // e comunque due secondi non bastano per leggerlo o fotografarlo.
+  myFrameBuffer->setBenchText(msg.str());
+}
+#endif
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void OSystem::mainLoop()

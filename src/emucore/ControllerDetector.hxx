@@ -61,6 +61,19 @@ class ControllerDetector
         const Controller::Type type, const Controller::Jack port,
         const Settings& settings);
 
+    /**
+      Dice se nella ROM c'e' il codice che parla con una SaveKey.
+
+      Serve a distinguere i giochi che usano il QuadTari *insieme* alla
+      SaveKey (secondo giocatore piu' punteggi salvati) da quelli che usano
+      il QuadTari e basta: nei primi i due sotto-controller giusti sono
+      joystick + SaveKey, non due joystick.
+
+      Aggiunta locale, non fa parte di Stella ufficiale.
+    */
+    static bool hasSaveKeyCode(const ByteBuffer& image, size_t size,
+        const Controller::Jack port);
+
   private:
     /**
       Detects the controller type at the given port.
