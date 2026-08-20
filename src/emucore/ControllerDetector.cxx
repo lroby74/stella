@@ -103,7 +103,16 @@ Controller::Type ControllerDetector::autodetectPort(
       type = Controller::Type::Paddles;
     else if(isProbablyKidVid(image, size, port))
       type = Controller::Type::KidVid;
-    else if(isQuadTari) // currently most likely assumption
+    // MODIFICA LOCALE (non e' Stella ufficiale).
+    //
+    // La 7.0 ha aggiunto il rilevamento dei sotto-controller del QuadTari e,
+    // quando nessuna firma corrisponde, li da' per Paddles. Ma nei giochi
+    // Champ Games con codice ARM la lettura del fuoco non e' fra le firme
+    // note (usesJoystickButton falso), percio' finivano tutti qui dentro:
+    // su Galagon il joystick veniva trattato come paddle. Se la ROM legge le
+    // DIREZIONI da SWCHA e' un joystick, e allora resta il valore
+    // predefinito - che e' poi quello che faceva la 6.7.1.
+    else if(isQuadTari && !usesJoystickDirections(image, size))
       type = Controller::Type::Paddles;
   }
   // TODO: BOOSTERGRIP, DRIVING, COMPUMATE, MINDLINK, ATARIVOX
