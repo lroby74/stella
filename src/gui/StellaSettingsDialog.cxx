@@ -28,6 +28,10 @@
 
 #include "StellaSettingsDialog.hxx"
 
+#if defined(RETRON77)
+  #include "OverclockDialog.hxx"
+#endif
+
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 StellaSettingsDialog::StellaSettingsDialog(OSystem& osystem, DialogContainer& parent,
   int max_w, int max_h, AppMode mode)
@@ -48,9 +52,16 @@ StellaSettingsDialog::StellaSettingsDialog(OSystem& osystem, DialogContainer& pa
   WidgetArray wid;
 
   // Set real dimensions
+#if defined(RETRON77)
+  // il bottone "OC settings" aggiunge una riga: senza questo margine in piu'
+  // i pulsanti in fondo finiscono fuori dalla finestra
+  const int extraRows = buttonHeight + VGAP * 2;
+#else
+  const int extraRows = 0;
+#endif
   setSize(35 * fontWidth + HBORDER * 2 + 5,
           VBORDER * 2 +_th + 10 * (lineHeight + VGAP) + 3 * (iLineHeight + VGAP)
-          + VGAP * 12 + buttonHeight * 2, max_w, max_h);
+          + VGAP * 12 + buttonHeight * 2 + extraRows, max_w, max_h);
 
   int xpos = HBORDER;
   int ypos = VBORDER + _th;
@@ -63,6 +74,15 @@ StellaSettingsDialog::StellaSettingsDialog(OSystem& osystem, DialogContainer& pa
   wid.push_back(bw);
 
   ypos += buttonHeight + VGAP * 2;
+
+#if defined(RETRON77)
+  // Frequenze della console: cosa che esiste solo sulla Retron 77.
+  bw = new ButtonWidget(this, _font, xpos, ypos, _w - HBORDER * 2, buttonHeight,
+    "OC settings" + ELLIPSIS, kOverclock);
+  wid.push_back(bw);
+
+  ypos += buttonHeight + VGAP * 2;
+#endif
 
   new StaticTextWidget(this, _font, xpos, ypos + 1, "Global settings:");
   xpos += INDENT;
@@ -369,6 +389,15 @@ void StellaSettingsDialog::handleCommand(CommandSender* sender, int cmd,
     case kHelp:
       openHelp();
       break;
+
+  #if defined(RETRON77)
+    case kOverclock:
+      if(myOverclockDialog == nullptr)
+        myOverclockDialog = make_unique<OverclockDialog>(instance(), parent(),
+            _font, _w, _h);
+      myOverclockDialog->open();
+      break;
+  #endif
 
     case kScanlinesChanged:
       if(myTVScanIntense->getValue() == 0)

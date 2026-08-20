@@ -47,8 +47,17 @@ MinUICommandDialog::MinUICommandDialog(OSystem& osystem, DialogContainer& parent
     rowHeight = buttonHeight + VGAP;
 
   // Set real dimensions
+  //
+  // Retron 77: la terza colonna ha una riga in piu' (la temperatura del SoC),
+  // quindi la finestra e' alta sette righe invece di sei. Col carattere 12x24
+  // di minimal_ui vuol dire 304 punti su 720: ci sta comodamente.
+#if defined(RETRON77)
+  constexpr int ROWS = 7;
+#else
+  constexpr int ROWS = 6;
+#endif
   _w = 3 * (buttonWidth + 5) + HBORDER * 2;
-  _h = 6 * rowHeight - VGAP + VBORDER * 2 + _th;
+  _h = ROWS * rowHeight - VGAP + VBORDER * 2 + _th;
   ButtonWidget* bw = nullptr;
   WidgetArray wid;
   int xoffset = HBORDER, yoffset = VBORDER + _th;
@@ -106,6 +115,11 @@ MinUICommandDialog::MinUICommandDialog(OSystem& osystem, DialogContainer& parent
   wid.push_back(bw);
   bw = ADD_CD_BUTTON("Settings" + ELLIPSIS, kSettings);
   wid.push_back(bw);
+#if defined(RETRON77)
+  // Prima di "Close", cosi' la chiusura resta l'ultima voce in basso.
+  myTempButton = ADD_CD_BUTTON("", kTempCmd);
+  wid.push_back(myTempButton);
+#endif
   bw = ADD_CD_BUTTON("Close", GuiObject::kCloseCmd);
   wid.push_back(bw);
 
@@ -142,6 +156,10 @@ void MinUICommandDialog::loadConfig()
   updateTVFormat();
   myStretchButton->setLabel(instance().settings().getBool("tia.fs_stretch") ? "Stretched" : "4:3 Format");
   myPhosphorButton->setLabel(instance().frameBuffer().tiaSurface().phosphorEnabled() ? "Phosphor On" : "Phosphor Off");
+#if defined(RETRON77)
+  myTempButton->setLabel(instance().frameBuffer().tempOverlayEnabled()
+                         ? "Temp On" : "Temp Off");
+#endif
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -197,6 +215,13 @@ void MinUICommandDialog::handleCommand(CommandSender* sender, int cmd,
     case kHighScoresCmd:
       openHighscores();
       break;
+
+  #if defined(RETRON77)
+    case kTempCmd:
+      instance().eventHandler().leaveMenuMode();
+      instance().frameBuffer().toggleTempOverlay();
+      break;
+  #endif
 
     // Column 2
     case kSaveStateCmd:

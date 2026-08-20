@@ -35,6 +35,9 @@
 #include "StateManager.hxx"
 #include "RewindManager.hxx"
 
+#if defined(RETRON77)
+  #include "R77Hardware.hxx"
+#endif
 #ifdef DEBUGGER_SUPPORT
   #include "Debugger.hxx"
 #endif
@@ -304,6 +307,39 @@ FBInitStatus FrameBuffer::createDisplay(string_view title, BufferType type,
     myStatsMsg.surface->attributes().blendalpha = 92; //aligned with TimeMachineDialog
     myStatsMsg.surface->applyAttributes();
   }
+
+#if defined(RETRON77)
+  // Si passa di qui a ogni creazione o ricostruzione delle superfici (cambio
+  // di font, di risoluzione, riavvio della console). Il testo memorizzato
+  // dentro le superfici non vale piu': si azzera, altrimenti il confronto
+  // "gia' disegnato" impedirebbe il primo disegno e la riga resterebbe vuota.
+  myTempDrawn.clear();
+  myBenchDrawn.clear();
+
+  myTempMsg.color = kColorInfo;
+  myTempMsg.w = f.getMaxCharWidth() * 40 + 3;
+  myTempMsg.h = f.getFontHeight() + 2;
+
+  if(!myTempMsg.surface)
+  {
+    myTempMsg.surface = allocateSurface(myTempMsg.w, myTempMsg.h);
+    myTempMsg.surface->attributes().blending = true;
+    myTempMsg.surface->attributes().blendalpha = 92;
+    myTempMsg.surface->applyAttributes();
+  }
+
+  myBenchMsg.color = kColorInfo;
+  myBenchMsg.w = myTempMsg.w;
+  myBenchMsg.h = myTempMsg.h;
+
+  if(!myBenchMsg.surface)
+  {
+    myBenchMsg.surface = allocateSurface(myBenchMsg.w, myBenchMsg.h);
+    myBenchMsg.surface->attributes().blending = true;
+    myBenchMsg.surface->attributes().blendalpha = 92;
+    myBenchMsg.surface->applyAttributes();
+  }
+#endif
 
   if(!myMsg.surface)
   {
@@ -604,6 +640,15 @@ void FrameBuffer::updateInEmulationMode(float framesPerSecond)
   if(myStatsMsg.enabled)
     drawFrameStats(framesPerSecond);
 
+#if defined(RETRON77)
+  if(myTempMsg.enabled)
+    drawTempOverlay();
+
+  // Sempre, anche a temperatura spenta: se c'e' un esito da leggere si legge.
+  if(!myBenchText.empty())
+    drawBenchOverlay();
+#endif
+
   myLastScanlines = myOSystem.console().tia().frameBufferScanlinesLastFrame();
   myPausedCount = 0;
 
@@ -790,6 +835,123 @@ void FrameBuffer::showFrameStats(bool enable)
   myStatsEnabled = myStatsMsg.enabled = enable;
 }
 
+#if defined(RETRON77)
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void FrameBuffer::drawTempOverlay()
+{
+#ifdef GUI_SUPPORT
+  // Le letture stanno in sysfs: sei file per la sola temperatura. A ogni
+  // fotogramma sarebbero sessanta letture al secondo per niente, visto che
+  // la temperatura si muove di un grado ogni parecchi secondi. Si rilegge
+  // una volta al secondo e in mezzo si ridisegna il testo gia' pronto.
+  if(myTempCountdown == 0)
+  {
+    const int cpu  = R77Hardware::currentCpuKHz();
+    const int gpu  = R77Hardware::currentGpuMHz();
+    const int temp = R77Hardware::currentTempC();
+
+    ostringstream ss;
+    if(temp > -1000) ss << temp << " C"; else ss << "-- C";
+    if(cpu > 0)      ss << "   CPU " << (cpu / 1000) << " MHz";
+    if(gpu > 0)      ss << "   GPU " << gpu << " MHz";
+
+    myTempText = ss.str();
+    myTempCountdown = 60;
+  }
+  --myTempCountdown;
+
+  // Le lettere si ridisegnano SOLO quando il testo cambia, cioe' una volta al
+  // secondo. Prima si ripulivano e ridisegnavano a ogni fotogramma: sessanta
+  // volte al secondo un riempimento della superficie piu' una quarantina di
+  // caratteri, per un contenuto identico. La superficie resta com'e' fra un
+  // aggiornamento e l'altro, quindi basta ricopiarla.
+  if(myTempText != myTempDrawn)
+  {
+    const GUI::Font& f = hidpiEnabled() ? infoFont() : font();
+
+    myTempMsg.surface->invalidate();
+    myTempMsg.surface->drawString(f, myTempText, 0, 0, myTempMsg.w,
+                                  myTempMsg.color, TextAlign::Center, 0, true,
+                                  kBGColor);
+    myTempDrawn = myTempText;
+  }
+
+  // In basso, centrata in orizzontale. Il testo e' gia' centrato dentro la
+  // superficie, quindi basta centrare la superficie sull'immagine; fuori dalle
+  // lettere resta trasparente, non c'e' nessun riquadro che sborda.
+  // Le statistiche di Stella stanno in alto a sinistra: le due cose si possono
+  // guardare insieme senza sovrapporsi.
+  const int dstW = myTempMsg.w * hidpiScaleFactor(),
+            dstH = myTempMsg.h * hidpiScaleFactor();
+  int xpos = imageRect().x() + (static_cast<int>(imageRect().w()) - dstW) / 2;
+  if(xpos < static_cast<int>(imageRect().x()))
+    xpos = imageRect().x();
+
+  myTempMsg.surface->setDstPos(xpos,
+                               imageRect().y() + imageRect().h() - dstH - 8);
+  myTempMsg.surface->setDstSize(dstW, dstH);
+  myTempMsg.surface->render();
+#endif
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void FrameBuffer::setBenchText(const string& text)
+{
+  myBenchText = text;
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void FrameBuffer::drawBenchOverlay()
+{
+#ifdef GUI_SUPPORT
+  // Stesso discorso della riga della temperatura: qui il testo non cambia
+  // proprio mai, quindi si disegna una volta sola.
+  if(myBenchText != myBenchDrawn)
+  {
+    const GUI::Font& f = hidpiEnabled() ? infoFont() : font();
+
+    myBenchMsg.surface->invalidate();
+    myBenchMsg.surface->drawString(f, myBenchText, 0, 0, myBenchMsg.w,
+                                   myBenchMsg.color, TextAlign::Center, 0, true,
+                                   kBGColor);
+    myBenchDrawn = myBenchText;
+  }
+
+  const int dstW = myBenchMsg.w * hidpiScaleFactor(),
+            dstH = myBenchMsg.h * hidpiScaleFactor();
+  int xpos = imageRect().x() + (static_cast<int>(imageRect().w()) - dstW) / 2;
+  if(xpos < static_cast<int>(imageRect().x()))
+    xpos = imageRect().x();
+
+  // Esattamente una riga sopra quella della temperatura: la stessa altezza
+  // sottratta due volte invece di una.
+  myBenchMsg.surface->setDstPos(xpos,
+                                imageRect().y() + imageRect().h() - dstH * 2 - 8);
+  myBenchMsg.surface->setDstSize(dstW, dstH);
+  myBenchMsg.surface->render();
+#endif
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void FrameBuffer::toggleTempOverlay(bool toggle)
+{
+  if(toggle)
+    showTempOverlay(!myTempEnabled);
+
+  myOSystem.settings().setValue("r77.temp", myTempEnabled);
+
+  showTextMessage(string("SoC temperature ") +
+                  (myTempEnabled ? "enabled" : "disabled"));
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void FrameBuffer::showTempOverlay(bool enable)
+{
+  myTempEnabled = myTempMsg.enabled = enable;
+  myTempCountdown = 0;    // la prima lettura e' subito, non fra un secondo
+}
+#endif
+
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void FrameBuffer::enableMessages(bool enable)
 {
@@ -797,11 +959,17 @@ void FrameBuffer::enableMessages(bool enable)
   {
     // Only re-enable frame stats if they were already enabled before
     myStatsMsg.enabled = myStatsEnabled;
+  #if defined(RETRON77)
+    myTempMsg.enabled = myTempEnabled;
+  #endif
   }
   else
   {
     // Temporarily disable frame stats
     myStatsMsg.enabled = false;
+  #if defined(RETRON77)
+    myTempMsg.enabled = false;
+  #endif
 
     // Erase old messages on the screen
     hideMessage();

@@ -475,6 +475,16 @@ class OSystem
     */
     virtual void mainLoop();
 
+  #if defined(RETRON77)
+    /**
+      Retron 77: emula un numero fisso di fotogrammi a tutta velocita' e
+      mostra a video quanti ne ha fatti al secondo. Serve a confrontare
+      compilazioni e frequenze diverse **sul silicio**, invece di dedurre.
+      Il numero di fotogrammi arriva da "r77.bench"; con 0 non fa niente.
+    */
+    void runBenchmark();
+  #endif
+
     /**
       Informs the OSystem of a change in EventHandler state.
     */

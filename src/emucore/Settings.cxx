@@ -246,6 +246,17 @@ Settings::Settings()
   setPermanent("dev.wrportbreak", "true");
 #endif
 
+#if defined(RETRON77)
+  // Riga con temperatura del SoC sopra l'immagine di gioco: si accende dal
+  // menu dei comandi (pulsante posteriore "4:3/16:9") e resta come si lascia.
+  setPermanent("r77.temp", "false");
+  // Scorciatoia della temperatura sul pulsante posteriore COLOR/B-W.
+  // SPENTA di serie: quell'interruttore lo usano parecchi giochi per funzioni
+  // vere (Starmaster, Solaris, Secret Quest, Cosmic Ark, Space Shuttle...),
+  // quindi dirottarlo dev'essere una scelta di chi gioca, non un'imposizione.
+  setPermanent("r77.temphotkey", "false");
+#endif
+
   // Player settings
   setPermanent("plr.stats", "false");
   setPermanent("plr.bankrandom", "false");
@@ -431,6 +442,28 @@ void Settings::validate()
 
   i = getInt("plr.tm.uncompressed");
   if(i < 0 || i > size) setValue("plr.tm.uncompressed", size);
+
+#if defined(RETRON77)
+  // MODIFICA LOCALE (non e' Stella ufficiale).
+  //
+  // Sulla Retron 77 la modalita' Developer, da sola, mette in ginocchio la
+  // console: accende thumb.trapfatal, che FERMA la cartuccia al primo errore
+  // dell'emulazione ARM (tutti i titoli Champ Games smettono di partire), e
+  // porta il time machine a uno stato salvato ogni fotogramma con 600 stati
+  // non compressi, che qui vuol dire memoria finita e immagine che sfarfalla.
+  //
+  // Il dialogo Developer limita a 100 il CURSORE su questa console, ma il
+  // valore predefinito resta 1000: basta accendere la modalita' per prendersi
+  // una configurazione che la console non regge, senza toccare niente.
+  //
+  // Qui si rimedia in modo definitivo, e siccome validate() gira alla fine di
+  // load(), vale anche per una scelta gia' salvata da un avvio precedente.
+  setValue("dev.settings", false);         // si parte sempre in modalita' Player
+  setValue("dev.thumb.trapfatal", false);  // un errore ARM non ferma il gioco
+  setValue("dev.tm.size", 60);
+  setValue("dev.tm.uncompressed", 60);
+  setValue("dev.tm.interval", "30f");
+#endif
 
   /*i = getInt("plr.tm.interval");
   if(i < 0 || i > 5) setValue("plr.tm.interval", 3);

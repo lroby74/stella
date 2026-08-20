@@ -26,6 +26,7 @@ class PopUpWidget;
 
 #if defined(RETRON77)
   #include "R77HelpDialog.hxx"
+  #include "OverclockDialog.hxx"
 #else
   #include "HelpDialog.hxx"
 #endif
@@ -97,6 +98,7 @@ class StellaSettingsDialog : public Dialog
 
     unique_ptr<GUI::MessageBox> myConfirmMsg;
   #if defined(RETRON77)
+    unique_ptr<OverclockDialog> myOverclockDialog;
     unique_ptr<R77HelpDialog> myHelpDialog;
   #else
     unique_ptr<HelpDialog> myHelpDialog;
@@ -114,6 +116,7 @@ class StellaSettingsDialog : public Dialog
       kOverscanChanged  = 'SSov',
       kLeftCChanged     = 'LCch',
       kRightCChanged    = 'RCch',
+      kOverclock        = 'SSoc',
     };
 
     // Game properties for currently loaded ROM

@@ -41,6 +41,10 @@
   #include "CheatCodeDialog.hxx"
 #endif
 
+#if defined(RETRON77)
+  #include "OverclockDialog.hxx"
+#endif
+
 #include "bspf.hxx"
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -112,6 +116,14 @@ OptionsDialog::OptionsDialog(OSystem& osystem, DialogContainer& parent,
     "Change options which support programming Atari 2600 games.");
   wid.push_back(b);
 
+#if defined(RETRON77)
+  // Le frequenze della console. La stessa voce c'e' nelle Basic settings, ma
+  // chi passa alle Advanced non la vedrebbe piu': la scelta viene salvata e
+  // resta anche dopo il riavvio.
+  b = ADD_OD_BUTTON("OC settings" + ELLIPSIS, kOverclkCmd);
+  wid.push_back(b);
+#endif
+
   // Move to second column
   xoffset += buttonWidth + HGAP;
   yoffset = minSettings ? VBORDER + _th + rowHeight + VGAP * 2 : VBORDER + _th;
@@ -144,8 +156,15 @@ OptionsDialog::OptionsDialog(OSystem& osystem, DialogContainer& parent,
     "Display info about the installed Stella version.");
   wid.push_back(b);
 
+#if !defined(RETRON77)
+  // Sulla Retron il Close resta largo come i pulsanti della colonna, cosi'
+  // e' incolonnato con loro invece di essere un mozzicone centrato.
   buttonWidth = Dialog::buttonWidth("   Close   ");
+  // Close sta centrato fra le due colonne. Con "OC settings" la colonna di
+  // sinistra arriva fino a questa riga, quindi centrarlo lo fa finire sotto
+  // quel pulsante: qui resta incolonnato con gli altri a destra.
   xoffset -= (buttonWidth + HGAP) / 2;
+#endif
   b = ADD_OD_BUTTON("Close", kExitCmd);
   wid.push_back(b);
   addCancelWidget(b);
@@ -264,6 +283,18 @@ void OptionsDialog::handleCommand(CommandSender* sender, int cmd,
       myDialog->open();
       break;
     }
+
+  #if defined(RETRON77)
+    case kOverclkCmd:
+    {
+      uInt32 w = 0, h = 0;
+
+      getDynamicBounds(w, h);
+      myDialog = make_unique<OverclockDialog>(instance(), parent(), _font, w, h);
+      myDialog->open();
+      break;
+    }
+  #endif
 
     case kInfoCmd:
     {

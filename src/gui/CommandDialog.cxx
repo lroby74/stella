@@ -105,6 +105,13 @@ CommandDialog::CommandDialog(OSystem& osystem, DialogContainer& parent)
   bw = ADD_CD_BUTTON("Reload ROM", kReloadRomCmd, Event::ReloadConsole);
   wid.push_back(bw);
 
+#if defined(RETRON77)
+  // Sesta casella della terza colonna: era libera, la finestra e' gia'
+  // alta sei righe, quindi non cambia di dimensione.
+  myTempButton = ADD_CD_BUTTON("", kTempCmd);
+  wid.push_back(myTempButton);
+#endif
+
   addToFocusList(wid);
 
   // We don't have a close/cancel button, but we still want the cancel
@@ -130,6 +137,10 @@ void CommandDialog::loadConfig()
   updatePalette();
   myPhosphorButton->setLabel(instance().frameBuffer().tiaSurface().phosphorEnabled() ? "Phosphor On" : "Phosphor Off");
   mySoundButton->setLabel(instance().audioSettings().enabled() ? "Sound On" : "Sound Off");
+#if defined(RETRON77)
+  myTempButton->setLabel(instance().frameBuffer().tempOverlayEnabled()
+                         ? "Temp On" : "Temp Off");
+#endif
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -226,6 +237,13 @@ void CommandDialog::handleCommand(CommandSender* sender, int cmd,
       instance().eventHandler().leaveMenuMode();
       instance().eventHandler().handleEvent(Event::ReloadConsole);
       break;
+
+  #if defined(RETRON77)
+    case kTempCmd:
+      instance().eventHandler().leaveMenuMode();
+      instance().frameBuffer().toggleTempOverlay();
+      break;
+  #endif
 
     default:
       Dialog::handleCommand(sender, cmd, data, 0);

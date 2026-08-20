@@ -137,6 +137,25 @@ class FrameBuffer
     */
     void showFrameStats(bool enable);
 
+  #if defined(RETRON77)
+    /**
+      Retron 77: mostra o nasconde la riga con temperatura del SoC e
+      frequenze, sopra l'immagine di gioco. Aggiunta locale, non fa parte
+      di Stella ufficiale.
+    */
+    void toggleTempOverlay(bool toggle = true);
+    void showTempOverlay(bool enable);
+    bool tempOverlayEnabled() const { return myTempEnabled; }
+
+    /**
+      Retron 77: l'esito del banco di prova, scritto una riga sopra quella
+      della temperatura e lasciato li'. Un messaggio a scomparsa non basta:
+      su un televisore a tubo l'overscan puo' mangiarne il bordo, e comunque
+      dura troppo poco per leggerlo o fotografarlo.
+    */
+    void setBenchText(const string& text);
+  #endif
+
     /**
       Enable/disable any pending messages.  Disabled messages aren't removed
       from the message queue; they're just not redrawn into the framebuffer.
@@ -468,6 +487,18 @@ class FrameBuffer
     */
     void drawFrameStats(float framesPerSecond);
 
+  #if defined(RETRON77)
+    /**
+      Retron 77: disegna la riga con temperatura e frequenze.
+    */
+    void drawTempOverlay();
+
+    /**
+      Retron 77: disegna la riga con l'esito del banco di prova.
+    */
+    void drawBenchOverlay();
+  #endif
+
 
     /**
       Get the display used for the current mode.
@@ -583,6 +614,27 @@ class FrameBuffer
     Message myStatsMsg;
     bool myStatsEnabled{false};
     uInt32 myLastScanlines{0};
+
+  #if defined(RETRON77)
+    // Riga con temperatura del SoC e frequenze. Le letture costano
+    // (sei file in sysfs), quindi si rileggono una volta al secondo e in
+    // mezzo si ridisegna il testo gia' pronto.
+    Message myTempMsg;
+    bool    myTempEnabled{false};
+    uInt32  myTempCountdown{0};
+    string  myTempText;
+
+    // Testo effettivamente gia' disegnato dentro la superficie. Serve a NON
+    // ridisegnare le lettere a ogni fotogramma: il contenuto cambia una volta
+    // al secondo, ridisegnarlo sessanta e' lavoro buttato, e a 912 MHz il
+    // margine per fotogramma e' sottile.
+    string  myTempDrawn;
+
+    // Esito del banco di prova. Vuoto = banco spento, niente da disegnare.
+    Message myBenchMsg;
+    string  myBenchText;
+    string  myBenchDrawn;
+  #endif
 
     bool myGrabMouse{false};
     vector<bool> myHiDPIAllowed;

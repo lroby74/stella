@@ -197,6 +197,11 @@ Bankswitch::Type CartDetector::autodetectType(const ByteBuffer& image, size_t si
   }
   else if(size == 128_KB)
   {
+    // NOTA: nella 6.7.1 qui avevamo dovuto anticipare il CDF, che veniva
+    // provato DOPO il 3F e faceva riconoscere Turbo Arcade come "3F". Nella
+    // 7.0 il difetto e' stato corretto a monte, e in modo piu' pulito: il CDF
+    // e' il primo controllo, e la chiamata duplicata piu' in basso e' sparita.
+    // La nostra modifica non serve piu'.
     if (isProbablyCDF(image, size))
       type = Bankswitch::Type::_CDF;
     else if(isProbably3EX(image, size))

@@ -52,6 +52,10 @@ class CommandDialog : public Dialog
     ButtonWidget* myPaletteButton{nullptr};
     ButtonWidget* myPhosphorButton{nullptr};
     ButtonWidget* mySoundButton{nullptr};
+  #if defined(RETRON77)
+    // Retron 77: accende la riga con la temperatura del SoC sopra il gioco.
+    ButtonWidget* myTempButton{nullptr};
+  #endif
 
     enum {
       kSelectCmd      = 'Csel',
@@ -69,7 +73,8 @@ class CommandDialog : public Dialog
       kPhosphorCmd    = 'Cpho',
       kSoundCmd       = 'Csnd',
       kReloadRomCmd   = 'Crom',
-      kExitCmd        = 'Clex'
+      kExitCmd        = 'Clex',
+      kTempCmd        = 'Ctmp'
     };
 
   private:
