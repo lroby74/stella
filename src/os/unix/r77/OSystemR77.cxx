@@ -19,7 +19,7 @@
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void OSystemR77::getBaseDirectories(string& basedir, string& homeDir,
-                                    bool, const string&)
+                                    bool, string_view)
 {
   basedir = homeDir = "/mnt/stella/";
 }
