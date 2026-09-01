@@ -123,6 +123,33 @@ FSNode LauncherFileListWidget::startRomNode() const
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// LOCAL CHANGE (not official Stella).
+//
+// FSNode::operator== compares the display NAME, and the name of a directory
+// carries the trailing separator or not depending on how the node was built:
+//
+//   FSNode("/mnt/games")                     -> name "games"
+//   someChild.getParent()                     -> name "games/"
+//
+// because lastPathComponent() keeps whatever the path ends with. Walking back
+// up from a subdirectory therefore produced a node that did not compare equal
+// to the start ROM directory, and the virtual folders (Recently Played, Most
+// Popular, Favorites) silently vanished until the next restart.
+//
+// Comparing the paths - which are always normalized with a trailing separator
+// for existing directories - is what Stella 6.7.1 did here, and it keeps the
+// fix for issue #1011 working as well.
+static bool sameLocation(const FSNode& a, const FSNode& b)
+{
+  auto trim = [](string_view s) {
+    while(!s.empty() && (s.back() == '/' || s.back() == FSNode::PATH_SEPARATOR))
+      s.remove_suffix(1);
+    return s;
+  };
+  return BSPF::compareIgnoreCase(trim(a.getPath()), trim(b.getPath())) == 0;
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void LauncherFileListWidget::extendLists(StringList& list)
 {
   FSNode romNode = startRomNode();
@@ -130,17 +157,17 @@ void LauncherFileListWidget::extendLists(StringList& list)
   // Only show virtual dirs in "romNode". Except if
   //  "romNode" is virtual or "romNode" is a ZIP
   //  Then show virtual dirs in parent of "romNode".
-  if(_node == romNode
+  if(sameLocation(_node, romNode)
       && (myInVirtualDir || BSPF::endsWithIgnoreCase(_node.getPath(), ".zip")))
   {
     romNode = _node.getParent();
     instance().settings().setValue("startromdir", romNode.getPath());
   }
-  else if(!romNode.isDirectory() && romNode.getParent() == _node)
+  else if(!romNode.isDirectory() && sameLocation(romNode.getParent(), _node))
     // If launcher started in virtual dir, add virtual folders to parent dir
     romNode = _node;
 
-  if(instance().settings().getBool("favorites") && _node == romNode)
+  if(instance().settings().getBool("favorites") && sameLocation(_node, romNode))
   {
     // Add virtual directories behind ".."
     int offset = _fileList.begin()->getName() == ".." ? 1 : 0;
