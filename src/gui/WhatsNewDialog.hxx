@@ -31,6 +31,13 @@ class WhatsNewDialog : public Dialog
     void add(int& ypos, string_view text);
 
   private:
+    // LOCAL CHANGE (not official Stella): characters that actually fit in the
+    // dialog. The fixed 64 used before was a guess: when the dialog got
+    // clamped to a narrower parent the lines were drawn beyond its right edge
+    // and silently cut off.
+    int myMaxChars{64};
+
+  private:
     // Following constructors and assignment operators not supported
     WhatsNewDialog(const WhatsNewDialog&) = delete;
     WhatsNewDialog(WhatsNewDialog&&) = delete;

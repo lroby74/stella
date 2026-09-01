@@ -17,6 +17,7 @@
 
 #include "Dialog.hxx"
 #include "OSystem.hxx"
+#include "FrameBuffer.hxx"
 #include "Version.hxx"
 #include "Widget.hxx"
 #include "Font.hxx"
@@ -28,7 +29,15 @@
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 AboutDialog::AboutDialog(OSystem& osystem, DialogContainer& parent,
                          const GUI::Font& font)
+// LOCAL CHANGE (not official Stella): on the RetroN 77 the dialog font is
+// 12x24, which leaves room for 55 characters here; some lines are longer and
+// were cut at the right edge. The info font (10x20) is only slightly smaller
+// and lets the dialog hold 64 characters in about the same physical width.
+#if defined(RETRON77)
+  : Dialog(osystem, parent, osystem.frameBuffer().infoFont(), "About Stella")
+#else
   : Dialog(osystem, parent, font, "About Stella")
+#endif
 {
   const int lineHeight   = Dialog::lineHeight(),
             fontHeight   = Dialog::fontHeight(),
@@ -41,39 +50,43 @@ AboutDialog::AboutDialog(OSystem& osystem, DialogContainer& parent,
   WidgetArray wid;
 
   // Set real dimensions
+#if defined(RETRON77)
+  _w = 64 * fontWidth + HBORDER * 2;
+#else
   _w = 55 * fontWidth + HBORDER * 2;
+#endif
   _h = _th + 14 * lineHeight + VGAP * 3 + buttonHeight + VBORDER * 2;
 
   // Add Previous, Next and Close buttons
   int xpos = HBORDER, ypos = _h - buttonHeight - VBORDER;
   myPrevButton =
-    new ButtonWidget(this, font, xpos, ypos, buttonWidth, buttonHeight,
+    new ButtonWidget(this, _font, xpos, ypos, buttonWidth, buttonHeight,
                      "Previous", GuiObject::kPrevCmd);
   myPrevButton->clearFlags(Widget::FLAG_ENABLED);
   wid.push_back(myPrevButton);
 
   xpos += buttonWidth + fontWidth;
   myNextButton =
-    new ButtonWidget(this, font, xpos, ypos, buttonWidth, buttonHeight,
+    new ButtonWidget(this, _font, xpos, ypos, buttonWidth, buttonHeight,
                      "Next", GuiObject::kNextCmd);
   wid.push_back(myNextButton);
 
   xpos = _w - buttonWidth - HBORDER;
-  auto* b = new ButtonWidget(this, font, xpos, ypos,
+  auto* b = new ButtonWidget(this, _font, xpos, ypos,
       buttonWidth, buttonHeight, "Close", GuiObject::kCloseCmd);
   wid.push_back(b);
   addCancelWidget(b);
 
   xpos = HBORDER;  ypos = _th + VBORDER + (buttonHeight - fontHeight) / 2;
-  const int bwidth = font.getStringWidth("What's New" + ELLIPSIS) + fontWidth * 2.5;
+  const int bwidth = _font.getStringWidth("What's New" + ELLIPSIS) + fontWidth * 2.5;
 
-  myTitle = new StaticTextWidget(this, font, xpos + bwidth, ypos,
+  myTitle = new StaticTextWidget(this, _font, xpos + bwidth, ypos,
                                  _w - (xpos + bwidth) * 2,
                                  fontHeight, "", TextAlign::Center);
   myTitle->setTextColor(kTextColorEm);
 
   myWhatsNewButton =
-    new ButtonWidget(this, font, _w - HBORDER - bwidth,
+    new ButtonWidget(this, _font, _w - HBORDER - bwidth,
                      ypos - (buttonHeight - fontHeight) / 2,
                      bwidth, buttonHeight, "What's New" + ELLIPSIS, kWhatsNew);
   wid.push_back(myWhatsNewButton);
@@ -81,7 +94,7 @@ AboutDialog::AboutDialog(OSystem& osystem, DialogContainer& parent,
   xpos = HBORDER * 2;  ypos += lineHeight + VGAP * 2;
   for(int i = 0; i < myLinesPerPage; i++)
   {
-    auto* s = new StaticTextWidget(this, font, xpos, ypos, _w - xpos * 2,
+    auto* s = new StaticTextWidget(this, _font, xpos, ypos, _w - xpos * 2,
                                    fontHeight, "", TextAlign::Left, kNone);
     s->setID(i);
     myDesc.push_back(s);

@@ -27,7 +27,10 @@ static constexpr int MAX_CHARS = 64; // maximum number of chars per line
 WhatsNewDialog::WhatsNewDialog(OSystem& osystem, DialogContainer& parent,
                                int max_w, int max_h)
 #if defined(RETRON77)
-  : Dialog(osystem, parent, osystem.frameBuffer().font(),
+  // LOCAL CHANGE (not official Stella): the RetroN 77 dialog font is 12x24 and
+  // several of the lines below did not fit, so they were cut at the right
+  // edge. The info font (10x20) is only slightly smaller and leaves room.
+  : Dialog(osystem, parent, osystem.frameBuffer().infoFont(),
            "What's New in Stella " + string(STELLA_VERSION) + " for RetroN 77?")
 #else
   : Dialog(osystem, parent, osystem.frameBuffer().font(),
@@ -44,6 +47,11 @@ WhatsNewDialog::WhatsNewDialog(OSystem& osystem, DialogContainer& parent,
   // Set preliminary dimensions
   setSize(MAX_CHARS * fontWidth + HBORDER * 2, max_h,
           max_w, max_h);
+
+  // LOCAL CHANGE (not official Stella): wrap on the width the dialog really
+  // got, not on a fixed number of characters. setSize() clamps to the parent,
+  // and anything past that edge was drawn outside the dialog and lost.
+  myMaxChars = std::min(MAX_CHARS, (_w - HBORDER * 2) / fontWidth);
 
   const string_view version = instance().settings().getString("stella.version");
 #ifdef RETRON77
@@ -79,7 +87,7 @@ WhatsNewDialog::WhatsNewDialog(OSystem& osystem, DialogContainer& parent,
   // Set needed dimensions
   ypos += VGAP * 2 + buttonHeight + VBORDER;
   assert(ypos <= int(FBMinimum::Height)); // minimal launcher height
-  setSize(MAX_CHARS * fontWidth + HBORDER * 2, ypos, max_w, max_h);
+  setSize(myMaxChars * fontWidth + HBORDER * 2, ypos, max_w, max_h);
 
   WidgetArray wid;
   addOKBGroup(wid, _font);
@@ -100,9 +108,9 @@ void WhatsNewDialog::add(int& ypos, string_view text)
   txt += text;
 
   // automatically wrap too long texts
-  while(txt.length() > MAX_CHARS)
+  while(static_cast<int>(txt.length()) > myMaxChars)
   {
-    int i = MAX_CHARS;
+    int i = myMaxChars;
 
     while(--i && txt[i] != ' ');  // NOLINT: bugprone-inc-dec-in-conditions
     new StaticTextWidget(this, _font, HBORDER, ypos, txt.substr(0, i));
