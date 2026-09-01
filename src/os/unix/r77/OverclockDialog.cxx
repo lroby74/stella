@@ -76,11 +76,27 @@ OverclockDialog::OverclockDialog(OSystem& osystem, DialogContainer& parent,
   ypos += lineHeight + VGAP * 2;
 
   // --- GPU ---------------------------------------------------------------
+  // The vendor DVFS table (gpu_dvfs_table in the board sys_config) has only
+  // three steps - 312, 384 and 456 MHz - and holds all of them at 1.2 V: this
+  // GPU has no voltage scaling at all. Anything above 456 is outside that
+  // table at a fixed voltage, so 528 and 576 are marked (OC) like the DRAM
+  // steps are.
+  //
+  // They are not made up numbers: both are exact entries of the GPU PLL table
+  // (24 MHz x 22 and x 24), the boot configuration already prepares pll_gpu
+  // for 576, and Allwinner rates the H3 Mali-400 MP2 at up to 600 MHz.
+  //
+  // This knob matters for speed, not only for heat: emulation does not touch
+  // the GPU, but presentation does - every frame is scaled from 320x240 to
+  // the output resolution - and with a downclocked CPU raising the GPU has
+  // been measured to make games run better.
   items.clear();
-  VarList::push_back(items, "252 MHz (std)", 252);
-  VarList::push_back(items, "312 MHz", 312);
-  VarList::push_back(items, "384 MHz", 384);
+  VarList::push_back(items, "576 MHz (OC)", 576);
+  VarList::push_back(items, "528 MHz (OC)", 528);
   VarList::push_back(items, "456 MHz", 456);
+  VarList::push_back(items, "384 MHz", 384);
+  VarList::push_back(items, "312 MHz", 312);
+  VarList::push_back(items, "252 MHz (std)", 252);
   VarList::push_back(items, "168 MHz (UC)", 168);
   myGpuPopup = new PopUpWidget(this, font, xpos, ypos, pwidth, lineHeight,
                                items, "GPU        ", 0, kGpuChanged);
