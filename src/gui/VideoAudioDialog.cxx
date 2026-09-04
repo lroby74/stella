@@ -527,6 +527,12 @@ void VideoAudioDialog::addBezelTab()
   wid.push_back(myWinBottomSlider);
 
   // Add items for tab 3
+  // LOCAL CHANGE (not official Stella): this call was missing. Every other tab
+  // of this dialog ends with it; without it the Bezels tab has no widget in
+  // its focus list, so on a console the stick moves nothing at all there - not
+  // even out to OK and Cancel, because the button group is reached through the
+  // tab's focus list.
+  addToFocusList(wid, myTab, tabID);
 
   myTab->parentWidget(tabID)->setHelpAnchor("VideoAudioBezels");
 }

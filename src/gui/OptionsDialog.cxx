@@ -30,7 +30,11 @@
 #include "GameInfoDialog.hxx"
 #include "LoggerDialog.hxx"
 #include "DeveloperDialog.hxx"
-#include "HelpDialog.hxx"
+#if defined(RETRON77)
+  #include "R77HelpDialog.hxx"
+#else
+  #include "HelpDialog.hxx"
+#endif
 #include "AboutDialog.hxx"
 #include "OptionsDialog.hxx"
 #include "Launcher.hxx"
@@ -333,7 +337,17 @@ void OptionsDialog::handleCommand(CommandSender* sender, int cmd,
     }
 
     case kHelpCmd:
+      // LOCAL CHANGE (not official Stella): the advanced options screen always
+      // opened the desktop help, which lists Ctrl+Q, Alt+Return and window
+      // resizing - none of which exist on a RetroN 77. The basic settings
+      // screen already picks R77HelpDialog; this one did not, so the same
+      // "Help" entry showed different, and useless, text depending on which
+      // menu you came from.
+    #if defined(RETRON77)
+      myDialog = make_unique<R77HelpDialog>(instance(), parent(), _font);
+    #else
       myDialog = make_unique<HelpDialog>(instance(), parent(), _font);
+    #endif
       myDialog->open();
       break;
 
