@@ -115,20 +115,46 @@ void NavigationWidget::setWidth(int w)
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// LOCAL CHANGE (not official Stella).
+//
+// This function touched myHomeButton, myPrevButton, myNextButton, myUpButton
+// and myPath without checking myUseMinimalUI. In minimal UI the constructor
+// creates none of them - it builds myDir instead and leaves those five null -
+// so the first call dereferenced a null pointer and killed the emulator.
+//
+// BrowserDialog::show() calls it before anything is drawn, which made every
+// browse button in the program fatal on a RetroN 77: bezel path, snapshot
+// path, ROM path, ROM info images, audit, save log, export properties, select
+// bezel image. On the console nothing restarts Stella, so the picture froze
+// and the only way out was the mains switch.
+//
+// It never showed up anywhere else because minimal UI is what the RetroN 77
+// build turns on, and no desktop build runs it.
+//
+// The enable calls in the visible branch were also all aimed at
+// myHomeButton, so Prev, Next and Up stayed disabled after being hidden once.
 void NavigationWidget::setVisible(bool isVisible)
 {
   if(isVisible)
   {
     this->clearFlags(FLAG_INVISIBLE);
     this->setEnabled(true);
+
+    if(myUseMinimalUI)
+    {
+      myDir->clearFlags(FLAG_INVISIBLE);
+      myDir->setEnabled(true);
+      return;
+    }
+
     myHomeButton->clearFlags(FLAG_INVISIBLE);
     myHomeButton->setEnabled(true);
     myPrevButton->clearFlags(FLAG_INVISIBLE);
-    myHomeButton->setEnabled(true);
+    myPrevButton->setEnabled(true);
     myNextButton->clearFlags(FLAG_INVISIBLE);
-    myHomeButton->setEnabled(true);
+    myNextButton->setEnabled(true);
     myUpButton->clearFlags(FLAG_INVISIBLE);
-    myHomeButton->setEnabled(true);
+    myUpButton->setEnabled(true);
     myPath->clearFlags(FLAG_INVISIBLE);
     myPath->setEnabled(true);
   }
@@ -136,6 +162,15 @@ void NavigationWidget::setVisible(bool isVisible)
   {
     this->setFlags(FLAG_INVISIBLE);
     this->setEnabled(false);
+
+    if(myUseMinimalUI)
+    {
+      myDir->setFlags(FLAG_INVISIBLE);
+      myDir->setEnabled(false);
+      myDir->setText("");
+      return;
+    }
+
     myHomeButton->setFlags(FLAG_INVISIBLE);
     myHomeButton->setEnabled(false);
     myPrevButton->setFlags(FLAG_INVISIBLE);
