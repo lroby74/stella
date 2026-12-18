@@ -108,6 +108,17 @@ unique_ptr<Controller> QuadTari::addController(Controller::Type type, bool secon
     case Controller::Type::AtariVox:
     {
       nvramfile /= "atarivox_eeprom.dat";
+#if defined(RETRON77)
+      // Same EEPROM reuse as the direct AtariVox path: existing
+      // SaveKey high scores must not vanish when the AtariVox sits
+      // in a QuadTari slot (P4).
+      {
+        FSNode savekeyfile = myOSystem.nvramDir();
+        savekeyfile /= "savekey_eeprom.dat";
+        if(savekeyfile.exists() && !nvramfile.exists())
+          nvramfile = savekeyfile;
+      }
+#endif
       return make_unique<AtariVox>(myJack, myEvent, mySystem,
                                    myOSystem.settings().getString("avoxport"),
                                    nvramfile, callback); // no alternative mapping here
@@ -154,7 +165,19 @@ bool QuadTari::read(DigitalPin pin)
 void QuadTari::write(DigitalPin pin, bool value)
 {
   if(isFirst())
+  {
     myFirstController->write(pin, value);
+#if defined(RETRON77)
+    // Speech data (pin 1) must reach an AtariVox in the second
+    // slot even if the game writes it outside the second phase:
+    // pin 1 writes have no joystick meaning, and AtariVox ignores
+    // idle/timing-invalid writes, so forwarding is safe. READY and
+    // EEPROM stay phase-faithful.
+    if(pin == DigitalPin::One &&
+       mySecondController->type() == Controller::Type::AtariVox)
+      mySecondController->write(pin, value);
+#endif
+  }
   else
     mySecondController->write(pin, value);
 }

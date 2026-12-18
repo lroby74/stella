@@ -18,6 +18,7 @@
 #include <regex>
 
 #include "AtariVox.hxx"
+#include "SpeakJetMixer.hxx"
 #include "Booster.hxx"
 #include "Cart.hxx"
 #include "Control.hxx"
@@ -766,6 +767,7 @@ void Console::initializeAudio()
       ? 50.0F
       : myOSystem.settings().getFloat("speed"));
 
+  SpeakJetMixer::setSampleRate(myAudioSettings.sampleRate());
   createAudioQueue();
   myTIA->setAudioQueue(myAudioQueue);
   myTIA->setAudioRewindMode(myOSystem.state().mode() != StateManager::Mode::Off);
@@ -965,6 +967,149 @@ void Console::setControllers(string_view romMd5)
       }
     }
 
+#if defined(RETRON77)
+    // No real AtariVox can be plugged into a RetroN 77: emulate it on the
+    // right port (where Champ Games look for it) whenever that port would
+    // be a joystick or SaveKey. Nothing is lost: AtariVox contains the
+    // same EEPROM and keeps a joystick underneath for directions/fire.
+    // Paddles/driving/keyboard are untouched. (Arena branch.)
+    //
+    // QuadTari on the right needs care: the Champ Games QuadTari
+    // signature in ControllerDetector matches BOTH ports, so a game
+    // with QuadTari on the left and AtariVox/SaveKey on the right is
+    // detected as QuadTari on the right too, with joystick+SaveKey
+    // sub-controllers (set above, or saved from a previous run).
+    // No AtariVox object is then created and speech bytes go nowhere
+    // (Wizard of Wor Arcade on hardware, 18/12/2026). That exact
+    // sub-controller pair is precisely what an AtariVox provides --
+    // joystick underneath plus the same EEPROM -- plus speech, so
+    // convert it to a direct AtariVox. A genuine QuadTari with two
+    // joysticks (or paddles etc.) is left alone.
+    // 2P + voice automatic configuration, proven on hardware
+    // 18/12/2026 (Wizard of Wor Arcade): Left auto-detect (QuadTari),
+    // Right QuadTari, P1/P2 = Joystick, P3/P4 = SaveKey speaks and
+    // plays two players together -- but set by hand it did not
+    // persist across exit/re-entry (back to 1 player). Reapply it
+    // automatically on every entry for QuadTari+SaveKey games, so
+    // persistence no longer depends on saved properties. Only
+    // joystick/SaveKey/auto slots are touched; an explicit paddles/
+    // keyboard/etc. choice by the user is left alone.
+    //
+    // Build 5 correction (hardware 18/12/2026): the right port must
+    // stay a multiplexed QuadTari, P2 = Joystick / P4 = AtariVox.
+    // Converting it to a direct AtariVox (builds 3/4) loses player 2:
+    // pin 2 is READY, not joystick-down, and pin 3 is EEPROM once in
+    // use, so the joystick underneath cannot serve as P2; forcing
+    // QuadTari by hand was also overridden by the conversion, so P2
+    // could not be recovered at all. With the multiplex the game
+    // reads P1/P2 joysticks in the first phase and P3/P4 (SaveKey /
+    // AtariVox EEPROM+READY+speech) in the second, exactly like the
+    // manual configuration that worked. AtariVox in the P4 slot
+    // contains the same EEPROM as SaveKey, plus speech.
+    if(!swappedPorts && leftType == Controller::Type::QuadTari &&
+       image != nullptr && size != 0 &&
+       ControllerDetector::hasSaveKeyCode(
+           image, size, Controller::Jack::Right))
+    {
+      const auto joyOrSaveKey = [](const string& v) {
+        // Manual AtariVox in a QuadTari slot must speak like
+        // SaveKey does (hardware 18/12/2026): as a multiplexed
+        // sub-controller it never sees the speech bytes, so treat
+        // it like SaveKey here and let the conversion below make
+        // it a direct AtariVox on the right port.
+        return v.empty() || v == "AUTO" || v == "JOYSTICK" ||
+               v == "SAVEKEY" || v == "ATARIVOX";
+      };
+      if(joyOrSaveKey(myProperties.get(PropType::Controller_Left1)) &&
+         joyOrSaveKey(myProperties.get(PropType::Controller_Left2)) &&
+         joyOrSaveKey(myProperties.get(PropType::Controller_Right1)) &&
+         joyOrSaveKey(myProperties.get(PropType::Controller_Right2)) &&
+         (rightType == Controller::Type::QuadTari ||
+          rightType == Controller::Type::Joystick ||
+          rightType == Controller::Type::SaveKey))
+      {
+        myProperties.set(PropType::Controller_Left1, "JOYSTICK");   // P1
+        myProperties.set(PropType::Controller_Left2, "SAVEKEY");    // P3
+        myProperties.set(PropType::Controller_Right1, "JOYSTICK");  // P2
+        myProperties.set(PropType::Controller_Right2, "ATARIVOX");  // P4
+        rightType = Controller::Type::QuadTari;
+        Logger::debug("QuadTari+AtariVox 2P automatico: P1/P2 joystick, "
+                      "P3 SaveKey, P4 AtariVox");
+      }
+    }
+    // Manual forcing must work too: with QuadTari on the left, a
+    // right QuadTari joystick+SaveKey/AtariVox pair (either order)
+    // is normalised to P2 = Joystick / P4 = AtariVox and kept
+    // multiplexed, never converted to a direct AtariVox (that is
+    // what killed P2 in build 4, even when forced by hand).
+    if(!swappedPorts && leftType == Controller::Type::QuadTari &&
+       rightType == Controller::Type::QuadTari)
+    {
+      const string r1 = myProperties.get(PropType::Controller_Right1);
+      const string r2 = myProperties.get(PropType::Controller_Right2);
+      const bool joyFirst = r1 == "JOYSTICK" &&
+          (r2 == "SAVEKEY" || r2 == "ATARIVOX");
+      const bool voxFirst = (r1 == "SAVEKEY" || r1 == "ATARIVOX") &&
+          r2 == "JOYSTICK";
+      if(joyFirst || voxFirst)
+      {
+        myProperties.set(PropType::Controller_Right1, "JOYSTICK");
+        myProperties.set(PropType::Controller_Right2, "ATARIVOX");
+      }
+    }
+    const string right1 = myProperties.get(PropType::Controller_Right1);
+    const string right2 = myProperties.get(PropType::Controller_Right2);
+    // Saved properties from previous runs can also leave the right
+    // QuadTari as joystick+joystick (its default pair) or with no
+    // sub-controllers recorded; on hardware (18/12/2026) automatic
+    // mode then did not speak while manual JOY+AtariVox did. If the
+    // ROM contains SaveKey code for the right port, that port is
+    // where the game looks for SaveKey/AtariVox -- a genuine right
+    // QuadTari second joystick cannot coexist with it on real
+    // hardware -- so convert those pairs too. Paddles/keyboard/etc.
+    // sub-controllers are still left alone.
+    // Direct conversion only when the left port is not QuadTari:
+    // those games do not multiplex, so the AtariVox must be direct
+    // on the right to be detected and speak. With QuadTari on the
+    // left the multiplexed P2/P4 arrangement above is kept.
+    const bool quadTariJoySaveKey =
+        leftType != Controller::Type::QuadTari &&
+        rightType == Controller::Type::QuadTari &&
+        (((right1 == "JOYSTICK" &&
+           (right2 == "SAVEKEY" || right2 == "ATARIVOX")) ||
+          ((right1 == "SAVEKEY" || right1 == "ATARIVOX") &&
+           right2 == "JOYSTICK")) ||
+         (image != nullptr && size != 0 &&
+          ControllerDetector::hasSaveKeyCode(
+              image, size, Controller::Jack::Right) &&
+          ((right1 == "JOYSTICK" && right2 == "JOYSTICK") ||
+           (right1.empty() && right2.empty()))));
+    // Build 8: a plain right joystick is converted only when the ROM
+    // actually contains SaveKey code for the right port. Converting
+    // every right joystick (builds 2-7) put a SpeakJet chip in games
+    // that never speak -- Draconian/DK Arcade (Gopher2600: stick/
+    // stick, no SaveKey code) paid the render cost for nothing and
+    // ran clearly worse than the pre-AtariVox build on hardware
+    // (18/12/2026). Those games now keep a real joystick, exactly
+    // like the original build. SaveKey on the right still converts
+    // (same EEPROM, plus speech), and forcing AtariVox by hand in
+    // the controller menu is untouched: rightType is already
+    // AtariVox then and never reaches this conversion.
+    const bool joyWithSaveKeyCode =
+        rightType == Controller::Type::Joystick &&
+        image != nullptr && size != 0 &&
+        ControllerDetector::hasSaveKeyCode(
+            image, size, Controller::Jack::Right);
+    if(!swappedPorts &&
+       (joyWithSaveKeyCode ||
+        rightType == Controller::Type::SaveKey ||
+        quadTariJoySaveKey))
+    {
+      Logger::debug("AtariVox emulato sulla porta destra");
+      rightType = Controller::Type::AtariVox;
+    }
+#endif
+
     unique_ptr<Controller>
       leftC = getControllerPort(leftType, Controller::Jack::Left, romMd5),
       rightC = getControllerPort(rightType, Controller::Jack::Right, romMd5);
@@ -1090,6 +1235,16 @@ unique_ptr<Controller> Console::getControllerPort(
     {
       FSNode nvramfile = myOSystem.nvramDir();
       nvramfile /= "atarivox_eeprom.dat";
+#if defined(RETRON77)
+      // Existing saves live in savekey_eeprom.dat (detector marked these
+      // ROMs SaveKey): keep using it so high scores do not vanish.
+      {
+        FSNode savekeyfile = myOSystem.nvramDir();
+        savekeyfile /= "savekey_eeprom.dat";
+        if(savekeyfile.exists() && !nvramfile.exists())
+          nvramfile = savekeyfile;
+      }
+#endif
       const Controller::onMessageCallback callback = [&os = myOSystem]
       (string_view msg)
         {

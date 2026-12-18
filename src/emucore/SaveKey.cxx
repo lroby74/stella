@@ -71,6 +71,7 @@ void SaveKey::write(DigitalPin pin, bool value)
     case DigitalPin::Three:
       setPin(pin, value);
       myEEPROM->writeSDA(value);
+      if(!value) myEepromInUse = true;
       break;
 
     // Pin 4: EEPROM SCL
@@ -78,6 +79,7 @@ void SaveKey::write(DigitalPin pin, bool value)
     case DigitalPin::Four:
       setPin(pin, value);
       myEEPROM->writeSCL(value);
+      if(!value) myEepromInUse = true;
       break;
 
     default:

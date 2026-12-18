@@ -2,6 +2,8 @@ MODULE := src/emucore
 
 MODULE_OBJS := \
 	src/emucore/AtariVox.o \
+	src/emucore/SpeakJetMixer.o \
+	src/emucore/speakjet/speakjet.o \
 	src/emucore/Bankswitch.o \
 	src/emucore/Booster.o \
 	src/emucore/Cart.o \

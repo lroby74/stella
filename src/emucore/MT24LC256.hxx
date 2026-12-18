@@ -57,6 +57,11 @@ class MT24LC256
     /** Read boolean data from the SDA line */
     bool readSDA() const { return jpee_mdat && jpee_sdat; }
 
+    /** True while an I2C transaction is in progress (START seen, no
+        STOP yet). Lets a QuadTari slot share pin 3 between joystick
+        left and EEPROM SDA without a timing window. */
+    bool i2cBusy() const { return jpee_state != 0; }
+
     /** Write boolean data to the SDA and SCL lines */
     void writeSDA(bool state);
     void writeSCL(bool state);

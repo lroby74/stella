@@ -18,16 +18,21 @@
 #include "MediaFactory.hxx"
 #include "System.hxx"
 #include "AtariVox.hxx"
+#include "SpeakJetMixer.hxx"
+#include "Joystick.hxx"
+#include "speakjet/speakjet.h"
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 AtariVox::AtariVox(Jack jack, const Event& event, const System& system,
                    const string& portname, const FSNode& eepromfile,
                    const onMessageCallback& callback)
   : SaveKey(jack, event, system, eepromfile, callback, Controller::Type::AtariVox),
-    mySerialPort{MediaFactory::createSerialPort()}
+    mySerialPort{MediaFactory::createSerialPort()},
+    myJoystick{make_unique<Joystick>(jack, event, system)}
 {
   if(mySerialPort->openPort(portname))
   {
+    mySerialOpen = true;
     myCTSFlip = !mySerialPort->isCTS();
     if(myCTSFlip)
       myAboutString = " (serial port \'" + portname + "\', inverted CTS)";
@@ -35,15 +40,20 @@ AtariVox::AtariVox(Jack jack, const Event& event, const System& system,
       myAboutString = " (serial port \'" + portname + "\')";
   }
   else
-    myAboutString = " (invalid serial port \'" + portname + "\')";
+    myAboutString = " (emulated SpeakJet)";
+
+  mySpeakJet = sj_new();
+  SpeakJetMixer::attach(mySpeakJet);
 
   setPin(DigitalPin::Three, true);
   setPin(DigitalPin::Four, true);
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-AtariVox::~AtariVox()  // NOLINT (we need an empty d'tor)
+AtariVox::~AtariVox()
 {
+  SpeakJetMixer::detach(mySpeakJet);
+  sj_free(mySpeakJet);
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -72,14 +82,36 @@ bool AtariVox::read(DigitalPin pin)
       if(mySerialPort->readByte(flowCtrl))
         myReadyStateSoftFlow = flowCtrl == 0x11;  // XON
 
-      // Now combine the results of CTS and'ed with flow control
+      // READY pin is driven as !sj_buffer_half_full(), per SpeakJet docs.
+      // With a real serial AtariVox, keep the original CTS/flow logic
+      // AND'ed with the emulated chip. Without a serial port (RetroN 77)
+      // isCTS() is false forever, so the serial terms must not gate
+      // READY: the emulated chip alone drives it, otherwise games
+      // detect no AtariVox and never send speech bytes.
+      const bool chipReady =
+          !(mySpeakJet && sj_buffer_half_full(mySpeakJet));
+      if(!mySerialOpen)
+        return setPin(pin, chipReady);
       return setPin(pin,
-          (mySerialPort->isCTS() ^ myCTSFlip) && myReadyStateSoftFlow);
+          (mySerialPort->isCTS() ^ myCTSFlip) && myReadyStateSoftFlow &&
+          chipReady);
     }
 
+    case DigitalPin::Three:
+      if(mySerialOpen || SaveKey::eepromInUse())
+        return SaveKey::read(pin);
+      return myJoystick->read(pin);
+
     default:
-      return SaveKey::read(pin);
+      return myJoystick ? myJoystick->read(pin) : SaveKey::read(pin);
   }
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void AtariVox::update()
+{
+  if(myJoystick)
+    myJoystick->update();
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -133,6 +165,7 @@ void AtariVox::clockDataIn(bool value)
       {
         const uInt8 data = ((myShiftRegister >> 1) & 0xff);
         mySerialPort->writeByte(data);
+        if(mySpeakJet) sj_write_byte(mySpeakJet, data);
       }
       myShiftRegister = 0;
     }

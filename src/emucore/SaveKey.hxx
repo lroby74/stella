@@ -61,6 +61,10 @@ class SaveKey : public Controller
   public:
     using Controller::read;
 
+    // True once the game drives I2C (SDA or SCL low). Lets the emulated
+    // AtariVox leave pin 3 to the joystick until the EEPROM is used.
+    bool eepromInUse() const { return myEepromInUse; }
+
     /**
       Read the value of the specified digital pin for this controller.
 
@@ -114,6 +118,7 @@ class SaveKey : public Controller
   private:
     // The EEPROM used in the SaveKey
     unique_ptr<MT24LC256> myEEPROM;
+    bool myEepromInUse{false};
 
   private:
     // Following constructors and assignment operators not supported

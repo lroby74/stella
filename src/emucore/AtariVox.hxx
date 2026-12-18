@@ -19,8 +19,10 @@
 #define ATARIVOX_HXX
 
 class OSystem;
+class Joystick;
 class SerialPort;
 class FSNode;
+struct sj_chip;
 
 #include "Control.hxx"
 #include "SaveKey.hxx"
@@ -77,7 +79,7 @@ class AtariVox : public SaveKey
       Update the entire digital and analog pin state according to the
       events currently set.
     */
-    void update() override { }
+    void update() override;
 
     /**
       Returns the name of this controller.
@@ -104,6 +106,16 @@ class AtariVox : public SaveKey
     // bytes directly to it
     unique_ptr<SerialPort> mySerialPort;
 
+    // Joystick underneath (Arena branch idea): on RetroN 77 the right
+    // port is an emulated AtariVox for every game, so directions/fire
+    // must keep working; pin 3 stays joystick-left until I2C is used.
+    unique_ptr<Joystick> myJoystick;
+
+    // Emulated SpeakJet chip (additive: the serial port path above is
+    // unchanged, so a real AtariVox on a serial port keeps working;
+    // on RetroN 77, with no serial port, this provides the speech)
+    sj_chip* mySpeakJet{nullptr};
+
     // How many bits have been shifted into the shift register?
     uInt8 myShiftCount{0};
 
@@ -125,6 +137,12 @@ class AtariVox : public SaveKey
     // Some USB-Serial adaptors send the CTS signal inverted; we detect
     // that when opening the port, and flip the signal when necessary
     bool myCTSFlip{false};
+
+    // True only if a real serial port was opened. On RetroN 77 there is
+    // none: READY must then come from the emulated SpeakJet alone,
+    // otherwise CTS reads false forever, READY never rises, and games
+    // detect no AtariVox and never send speech bytes.
+    bool mySerialOpen{false};
 
     // Holds information concerning serial port usage
     string myAboutString;
