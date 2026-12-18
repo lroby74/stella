@@ -648,6 +648,17 @@ void PhysicalJoystickHandler::enableEmulationMappings()
       enableMappings(LeftJoystickEvents, EventMode::kJoystickMode);
       break;
   }
+
+#if defined(RETRON77)
+  // NOTE (build 5, hardware 18/12/2026): do NOT alias the right
+  // physical joystick onto QTJoystickThree events here. JoyMap
+  // stores a single event per physical mapping
+  // (myMap[mapping] = event), so adding the QT3 alias overwrote
+  // the RightJoystick events for the same axis/button and player 2
+  // went completely dead. Player 2 is the right QuadTari first
+  // sub-controller (P2), driven by the normal RightJoystick
+  // events; no alias is needed.
+#endif
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
