@@ -17,6 +17,7 @@
 
 #include "Audio.hxx"
 #include "AudioQueue.hxx"
+#include "SpeakJetMixer.hxx"
 
 #include <cmath>
 
@@ -85,14 +86,25 @@ void Audio::addSample(uInt8 sample0, uInt8 sample1)
 {
   if(!myAudioQueue) return;
 
+  // SpeakJet/AtariVox speech, mixed additively. nextSample() is 0 when
+  // no AtariVox is attached, leaving TIA audio bit-identical. Called once
+  // per output sample so the chip advances with emulated time.
+  const float speech = SpeakJetMixer::nextSample();
+  const auto mixSpeech = [speech](Int16 tia) {
+    // Gain, soft knee, TIA ducking and soft clamp live in the mixer;
+    // with no speech this returns the TIA sample bit-identical.
+    return SpeakJetMixer::mix(tia, speech);
+  };
+
   if(myAudioQueue->isStereo()) {
     myCurrentFragment[static_cast<size_t>(2 * mySampleIndex)] =
-      myMixingTableIndividual[sample0];
+      mixSpeech(myMixingTableIndividual[sample0]);
     myCurrentFragment[static_cast<size_t>(2 * mySampleIndex + 1)] =
-      myMixingTableIndividual[sample1];
+      mixSpeech(myMixingTableIndividual[sample1]);
   }
   else {
-    myCurrentFragment[mySampleIndex] = myMixingTableSum[sample0 + sample1];
+    myCurrentFragment[mySampleIndex] =
+      mixSpeech(myMixingTableSum[sample0 + sample1]);
   }
 
   if(++mySampleIndex == myAudioQueue->fragmentSize()) {
