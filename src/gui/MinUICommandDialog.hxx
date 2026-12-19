@@ -53,6 +53,9 @@ class MinUICommandDialog : public Dialog
     ButtonWidget* myLoadStateButton{nullptr};
     ButtonWidget* myRewindButton{nullptr};
     ButtonWidget* myUnwindButton{nullptr};
+  #if defined(RETRON77)
+    ButtonWidget* myAtariVoxButton{nullptr};
+  #endif
     // column 2
     ButtonWidget* myTVFormatButton{nullptr};
     ButtonWidget* myStretchButton{nullptr};
@@ -84,7 +87,8 @@ class MinUICommandDialog : public Dialog
       kSettings      = 'Cscn',
       kFry           = 'Cfry',
       kExitGameCmd   = 'Cext',
-      kTempCmd       = 'Ctmp'
+      kTempCmd       = 'Ctmp',
+      kAtariVoxCmd   = 'Cvox'
     };
 
   private:

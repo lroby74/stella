@@ -83,7 +83,7 @@ bool PropertiesSet::getMD5(string_view md5, Properties& properties,
 
       if(cmp == 0)  // found it
       {
-        for(uInt8 p = 0; p < static_cast<uInt8>(PropType::NumTypes); ++p)
+        for(uInt8 p = 0; p < DefProps[0].size(); ++p)  // DefProps predates Controller.AtariVoxEmu
           if(DefProps[i][p][0] != 0)
             properties.set(PropType{p}, DefProps[i][p]);
 
@@ -199,7 +199,7 @@ void PropertiesSet::print() const
   for(uInt32 i = 0; i < DEF_PROPS_SIZE; ++i)
   {
     properties.setDefaults();
-    for(uInt8 p = 0; p < static_cast<uInt8>(PropType::NumTypes); ++p)
+    for(uInt8 p = 0; p < DefProps[0].size(); ++p)  // DefProps predates Controller.AtariVoxEmu
       if(DefProps[i][p][0] != 0)
         properties.set(PropType{p}, DefProps[i][p]);
 

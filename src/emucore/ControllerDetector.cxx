@@ -681,6 +681,33 @@ bool ControllerDetector::hasSaveKeyCode(const ByteBuffer& image, size_t size,
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+bool ControllerDetector::atariVoxEmuEnabled(const Properties& properties)
+{
+  const string& mode = properties.get(PropType::Controller_AtariVoxEmu);
+  if(mode == "YES")
+    return true;
+  if(mode == "NO")
+    return false;
+
+  // AUTO (default): only positive evidence. A declared AtariVox in any
+  // controller slot covers DefProps titles and manual controller choices.
+  if(properties.get(PropType::Controller_Left) == "ATARIVOX" ||
+     properties.get(PropType::Controller_Right) == "ATARIVOX" ||
+     properties.get(PropType::Controller_Left1) == "ATARIVOX" ||
+     properties.get(PropType::Controller_Left2) == "ATARIVOX" ||
+     properties.get(PropType::Controller_Right1) == "ATARIVOX" ||
+     properties.get(PropType::Controller_Right2) == "ATARIVOX")
+    return true;
+
+  // Champ Games speech titles verified on hardware/Gopher2600 but not in
+  // DefProps. Exact MD5s only: other revisions stay off in AUTO and can
+  // be forced On per game, rather than guessing from SaveKey code.
+  const string& md5 = properties.get(PropType::Cart_MD5);
+  return md5 == "0d72f31841df661bca38fee9bade71ad" ||  // Wizard of Wor Arcade
+         md5 == "4255d358109e20d74050ba488915ecfe";    // Gorf Arcade v3
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 bool ControllerDetector::isProbablySaveKey(const ByteBuffer& image, size_t size,
                                            Controller::Jack port)
 {

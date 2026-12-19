@@ -16,6 +16,7 @@
 //============================================================================
 
 #include "Console.hxx"
+#include "PropsSet.hxx"
 #include "TIA.hxx"
 #include "Switches.hxx"
 #include "Dialog.hxx"
@@ -100,6 +101,15 @@ MinUICommandDialog::MinUICommandDialog(OSystem& osystem, DialogContainer& parent
   wid.push_back(myUnwindButton);
   bw = ADD_CD_BUTTON("Exit Game", kExitGameCmd);
   wid.push_back(bw);
+#if defined(RETRON77)
+  // Seventh row: the two empty squares left of Close, used as one wide
+  // button so "AtariVox: Disabled" fits. No window resize; each press
+  // cycles Auto -> Enabled -> Disabled for this game.
+  myAtariVoxButton = new ButtonWidget(this, _font, HBORDER, yoffset,
+                                      2 * buttonWidth + HGAP, buttonHeight,
+                                      "", kAtariVoxCmd);
+  wid.push_back(myAtariVoxButton);
+#endif
 
   // Column 3
   xoffset += buttonWidth + HGAP;
@@ -159,6 +169,12 @@ void MinUICommandDialog::loadConfig()
 #if defined(RETRON77)
   myTempButton->setLabel(instance().frameBuffer().tempOverlayEnabled()
                          ? "Temp On" : "Temp Off");
+  {
+    const string& vox = instance().console().properties().get(
+        PropType::Controller_AtariVoxEmu);
+    myAtariVoxButton->setLabel(vox == "YES" ? "AtariVox: Enabled" :
+                               vox == "NO"  ? "AtariVox: Disabled" : "AtariVox: Auto");
+  }
 #endif
 }
 
@@ -221,6 +237,22 @@ void MinUICommandDialog::handleCommand(CommandSender* sender, int cmd,
       instance().eventHandler().leaveMenuMode();
       instance().frameBuffer().toggleTempOverlay();
       break;
+
+    case kAtariVoxCmd:
+    {
+      Properties props = instance().console().properties();
+      const string& vox = props.get(PropType::Controller_AtariVoxEmu);
+      const string next = vox == "YES" ? "NO" :
+                          vox == "NO"  ? "AUTO" : "YES";
+      props.set(PropType::Controller_AtariVoxEmu, next);
+      instance().propSet().insert(props);
+      instance().saveConfig();
+      instance().console().setProperties(props);
+      instance().console().setControllers(props.get(PropType::Cart_MD5));
+      myAtariVoxButton->setLabel(next == "YES" ? "AtariVox: Enabled" :
+                                 next == "NO"  ? "AtariVox: Disabled" : "AtariVox: Auto");
+      break;
+    }
   #endif
 
     // Column 2

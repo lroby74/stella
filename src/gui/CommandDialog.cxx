@@ -16,6 +16,7 @@
 //============================================================================
 
 #include "Console.hxx"
+#include "PropsSet.hxx"
 #include "PaletteHandler.hxx"
 #include "TIA.hxx"
 #include "Switches.hxx"
@@ -72,6 +73,11 @@ CommandDialog::CommandDialog(OSystem& osystem, DialogContainer& parent)
   myRightDiffButton = ADD_CD_BUTTON("", kRightDiffCmd,
     Event::ConsoleRightDiffA, Event::ConsoleRightDiffB);
   wid.push_back(myRightDiffButton);
+#if defined(RETRON77)
+  // Sixth row, first column was empty; window height is unchanged.
+  myAtariVoxButton = ADD_CD_BUTTON("", kAtariVoxCmd);
+  wid.push_back(myAtariVoxButton);
+#endif
 
   // Column 2
   xoffset += buttonWidth + HGAP;
@@ -140,6 +146,13 @@ void CommandDialog::loadConfig()
 #if defined(RETRON77)
   myTempButton->setLabel(instance().frameBuffer().tempOverlayEnabled()
                          ? "Temp On" : "Temp Off");
+  {
+    const string& vox = instance().console().properties().get(
+        PropType::Controller_AtariVoxEmu);
+    myAtariVoxButton->setLabel(vox == "YES" ? "AtariVox: Enabled" :
+                               vox == "NO"  ? "AtariVox: Disabled" :
+                                              "AtariVox: Auto");
+  }
 #endif
 }
 
@@ -243,6 +256,23 @@ void CommandDialog::handleCommand(CommandSender* sender, int cmd,
       instance().eventHandler().leaveMenuMode();
       instance().frameBuffer().toggleTempOverlay();
       break;
+
+    case kAtariVoxCmd:
+    {
+      Properties props = instance().console().properties();
+      const string& vox = props.get(PropType::Controller_AtariVoxEmu);
+      const string next = vox == "YES" ? "NO" :
+                          vox == "NO"  ? "AUTO" : "YES";
+      props.set(PropType::Controller_AtariVoxEmu, next);
+      instance().propSet().insert(props);
+      instance().saveConfig();
+      instance().console().setProperties(props);
+      instance().console().setControllers(props.get(PropType::Cart_MD5));
+      myAtariVoxButton->setLabel(next == "YES" ? "AtariVox: Enabled" :
+                                 next == "NO"  ? "AtariVox: Disabled" :
+                                                "AtariVox: Auto");
+      break;
+    }
   #endif
 
     default:

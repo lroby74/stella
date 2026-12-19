@@ -968,6 +968,15 @@ void Console::setControllers(string_view romMd5)
     }
 
 #if defined(RETRON77)
+    const bool atariVoxEmuEnabled =
+        ControllerDetector::atariVoxEmuEnabled(myProperties);
+    if(!atariVoxEmuEnabled)
+    {
+      if(leftType == Controller::Type::AtariVox)
+        leftType = Controller::Type::SaveKey;
+      if(rightType == Controller::Type::AtariVox)
+        rightType = Controller::Type::SaveKey;
+    }
     // No real AtariVox can be plugged into a RetroN 77: emulate it on the
     // right port (where Champ Games look for it) whenever that port would
     // be a joystick or SaveKey. Nothing is lost: AtariVox contains the
@@ -1006,7 +1015,7 @@ void Console::setControllers(string_view romMd5)
     // AtariVox EEPROM+READY+speech) in the second, exactly like the
     // manual configuration that worked. AtariVox in the P4 slot
     // contains the same EEPROM as SaveKey, plus speech.
-    if(!swappedPorts && leftType == Controller::Type::QuadTari &&
+    if(atariVoxEmuEnabled && !swappedPorts && leftType == Controller::Type::QuadTari &&
        image != nullptr && size != 0 &&
        ControllerDetector::hasSaveKeyCode(
            image, size, Controller::Jack::Right))
@@ -1042,7 +1051,7 @@ void Console::setControllers(string_view romMd5)
     // is normalised to P2 = Joystick / P4 = AtariVox and kept
     // multiplexed, never converted to a direct AtariVox (that is
     // what killed P2 in build 4, even when forced by hand).
-    if(!swappedPorts && leftType == Controller::Type::QuadTari &&
+    if(atariVoxEmuEnabled && !swappedPorts && leftType == Controller::Type::QuadTari &&
        rightType == Controller::Type::QuadTari)
     {
       const string r1 = myProperties.get(PropType::Controller_Right1);
@@ -1100,7 +1109,7 @@ void Console::setControllers(string_view romMd5)
         image != nullptr && size != 0 &&
         ControllerDetector::hasSaveKeyCode(
             image, size, Controller::Jack::Right);
-    if(!swappedPorts &&
+    if(atariVoxEmuEnabled && !swappedPorts &&
        (joyWithSaveKeyCode ||
         rightType == Controller::Type::SaveKey ||
         quadTariJoySaveKey))
@@ -1178,6 +1187,11 @@ unique_ptr<Controller> Console::getControllerPort(
 {
   unique_ptr<Controller> controller;
 
+#if defined(RETRON77)
+  if(type == Controller::Type::AtariVox &&
+     !ControllerDetector::atariVoxEmuEnabled(myProperties))
+    type = Controller::Type::SaveKey;
+#endif
   if(type != Controller::Type::QuadTari)
   {
     myOSystem.eventHandler().defineKeyControllerMappings(type, port, myProperties);

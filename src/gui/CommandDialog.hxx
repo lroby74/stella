@@ -42,6 +42,9 @@ class CommandDialog : public Dialog
     ButtonWidget* myColorButton{nullptr};
     ButtonWidget* myLeftDiffButton{nullptr};
     ButtonWidget* myRightDiffButton{nullptr};
+  #if defined(RETRON77)
+    ButtonWidget* myAtariVoxButton{nullptr};
+  #endif
     // column 1
     ButtonWidget* mySaveStateButton{nullptr};
     ButtonWidget* myStateSlotButton{nullptr};
@@ -74,7 +77,8 @@ class CommandDialog : public Dialog
       kSoundCmd       = 'Csnd',
       kReloadRomCmd   = 'Crom',
       kExitCmd        = 'Clex',
-      kTempCmd        = 'Ctmp'
+      kTempCmd        = 'Ctmp',
+      kAtariVoxCmd    = 'Cvox'
     };
 
   private:

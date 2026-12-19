@@ -84,6 +84,11 @@ QuadTari::QuadTari(Jack jack, const OSystem& osystem, const System& system,
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 unique_ptr<Controller> QuadTari::addController(Controller::Type type, bool second)
 {
+#if defined(RETRON77)
+  if(type == Controller::Type::AtariVox &&
+     !ControllerDetector::atariVoxEmuEnabled(myProperties))
+    type = Controller::Type::SaveKey;
+#endif
   FSNode nvramfile = myOSystem.nvramDir();
   const Controller::onMessageCallback callback = [&os = myOSystem]
     (string_view msg) {

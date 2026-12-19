@@ -86,6 +86,7 @@ void Properties::set(PropType key, string_view value)
       case PropType::Controller_Right2:
       case PropType::Controller_SwapPaddles:
       case PropType::Controller_MouseAxis:
+      case PropType::Controller_AtariVoxEmu:
       case PropType::Display_Format:
       case PropType::Display_Phosphor:
       {
@@ -182,7 +183,8 @@ void Properties::print() const
        << get(PropType::Display_VCenter)           << "|"
        << get(PropType::Display_Phosphor)          << "|"
        << get(PropType::Display_PPBlend)           << "|"
-       << get(PropType::Bezel_Name)
+       << get(PropType::Bezel_Name)              << "|"
+       << get(PropType::Controller_AtariVoxEmu)
        << '\n';
 }
 
@@ -243,7 +245,8 @@ void Properties::printHeader()
        << "Display_VCenter|"
        << "Display_Phosphor|"
        << "Display_PPBlend|"
-       << "Bezel_Name"
+       << "Bezel_Name|"
+       << "Controller_AtariVoxEmu"
        << '\n';
 }
 
@@ -279,7 +282,8 @@ std::array<string, Properties::NUM_PROPS> Properties::ourDefaultProperties =
   "0",      // Display.VCenter
   "NO",     // Display.Phosphor
   "0",      // Display.PPBlend
-  ""        // Bezel.Name
+  "",       // Bezel.Name
+  "AUTO"    // Controller.AtariVoxEmu (RetroN 77 emulated SpeakJet, per game)
 };
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -314,5 +318,6 @@ std::array<string, Properties::NUM_PROPS> Properties::ourPropertyNames =
   "Display.VCenter",
   "Display.Phosphor",
   "Display.PPBlend",
-  "Bezel.Name"
+  "Bezel.Name",
+  "Controller.AtariVoxEmu"
 };

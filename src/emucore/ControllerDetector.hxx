@@ -21,6 +21,7 @@
 class Settings;
 
 #include "Control.hxx"
+#include "Props.hxx"
 
 /**
   Auto-detect controller type by matching determining pattern.
@@ -75,6 +76,12 @@ class ControllerDetector
     */
     static bool hasSaveKeyCode(const ByteBuffer& image, size_t size,
         const Controller::Jack port);
+
+    // RetroN 77 local addition: resolve Controller.AtariVoxEmu
+    // AUTO/YES/NO. AUTO is deliberately conservative: speech only for
+    // a declared AtariVox controller (including DefProps) or a known
+    // speech ROM MD5; generic SaveKey code is not evidence of speech.
+    static bool atariVoxEmuEnabled(const Properties& properties);
 
   private:
     /**
