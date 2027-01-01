@@ -78,9 +78,24 @@ class QuadTari : public Controller
     void update() override;
 
     /**
+      Notification method invoked by the system after its reset method has
+      been called.  The attached controllers need to know it too.
+    */
+    void reset() override;
+
+    /**
       Let the attached controllers write what the game has saved in them.
     */
     void flush() override;
+
+    /**
+      Loads the current state of this controller from the given Serializer.
+      The attached controllers are not part of it.
+
+      @param in The serializer device to load from.
+      @return The result of the load.  True on success, false on failure.
+    */
+    bool load(Serializer& in) override;
 
     /**
       Returns the name of this controller.

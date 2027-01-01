@@ -45,7 +45,7 @@ class MT24LC256
       @param callback   Called to pass messages back to the parent controller
     */
     MT24LC256(const FSNode& eepromfile, const System& system,
-              const Controller::onMessageCallback& callback);
+              const Controller::onMessageCallbackForced& callback);
     ~MT24LC256();
 
   public:
@@ -88,10 +88,10 @@ class MT24LC256
     void flush();
 
     /**
-      Same as flush(), but in the background and only after the game has
-      stopped writing for a moment.  To be called once per frame.  The real
-      device keeps what it has been told even if the power goes a second
-      later, and some of our consoles are switched off at the wall.
+      Same as flush(), but in the background and after the game has stopped
+      writing for a moment (or has gone on for too long).  To be called once
+      per frame.  The real device keeps what it has been told whenever the power
+      goes, and some of our consoles are switched off at the wall.
     */
     void autosave();
 
@@ -123,8 +123,8 @@ class MT24LC256
     const System& mySystem;
 
     // Sends messages back to the parent class
-    // Currently used for indicating read/write access
-    Controller::onMessageCallback myCallback;
+    // Currently used for indicating read/write access, and for a failed save
+    Controller::onMessageCallbackForced myCallback;
 
     // The EEPROM data
     ByteBuffer myData;
@@ -150,8 +150,12 @@ class MT24LC256
     // Indicates if the EEPROM has changed since it was last written to file
     bool myDataChanged{false};
 
-    // When the EEPROM was last changed, and when an autosave is allowed again
-    uInt64 myCyclesWhenDataChanged{0}, myCyclesForNextSave{0};
+    // When the EEPROM was changed for the first and for the last time since it
+    // was last written to file, and when an autosave is allowed again
+    uInt64 myCyclesOfFirstChange{0}, myCyclesWhenDataChanged{0}, myCyclesForNextSave{0};
+
+    // The time of the last call of autosave()
+    uInt64 myCyclesLastSeen{0};
 
     // The thread writing the file in the background, and how it went
     std::thread myWriter;

@@ -25,7 +25,7 @@
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 AtariVox::AtariVox(Jack jack, const Event& event, const System& system,
                    const string& portname, const FSNode& eepromfile,
-                   const onMessageCallback& callback, bool joystick)
+                   const onMessageCallbackForced& callback, bool joystick)
   : SaveKey(jack, event, system, eepromfile, callback, Controller::Type::AtariVox),
     mySerialPort{MediaFactory::createSerialPort()}
 {
@@ -92,8 +92,11 @@ bool AtariVox::read(DigitalPin pin)
       // detect no AtariVox and never send speech bytes.
       const bool chipReady =
           !(mySpeakJet && sj_buffer_half_full(mySpeakJet));
+      // The joystick on the same jack has its "down" on this pin: at rest it
+      // is as high as READY, so a game that waits for READY does not notice
+      // it, and a game for two joysticks does not notice the chip.
       if(!mySerialOpen)
-        return setPin(pin, chipReady);
+        return setPin(pin, chipReady && (!myJoystick || myJoystick->read(pin)));
       return setPin(pin,
           (mySerialPort->isCTS() ^ myCTSFlip) && myReadyStateSoftFlow &&
           chipReady);
@@ -200,17 +203,29 @@ bool AtariVox::load(Serializer& in)
   if(!SaveKey::load(in))
     return false;
 
+  dropSpeech();
+  return true;
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void AtariVox::dropSpeech()
+{
   myLastDataWriteCycle = 0;
   myShiftCount = 0;
   myShiftRegister = 0;
-  if(mySpeakJet && !sj_idle(mySpeakJet))
+
+  // Also when it is silent: it may be waiting for the rest of a command
+  if(mySpeakJet)
   {
-    sj_controls controls{};
-    sj_get_controls(mySpeakJet, &controls);
-    controls.pending_code = -1;
+    sj_controls before{}, after{};
+    sj_get_controls(mySpeakJet, &before);
     sj_power_on(mySpeakJet);
-    sj_set_controls(mySpeakJet, &controls);
+    sj_get_controls(mySpeakJet, &after);
+    after.volume = before.volume;
+    after.speed = before.speed;
+    after.pitch = before.pitch;
+    after.bend = before.bend;
+    sj_set_controls(mySpeakJet, &after);
     SpeakJetMixer::restart();
   }
-  return true;
 }

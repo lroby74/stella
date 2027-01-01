@@ -53,7 +53,7 @@ class AtariVox : public SaveKey
     */
     AtariVox(Jack jack, const Event& event, const System& system,
              const string& portname, const FSNode& eepromfile,
-             const onMessageCallback& callback, bool joystick = true);
+             const onMessageCallbackForced& callback, bool joystick = true);
     ~AtariVox() override;
 
   public:
@@ -106,6 +106,12 @@ class AtariVox : public SaveKey
     */
     bool load(Serializer& in) override;
 
+    /**
+      Make the speech chip forget what it was saying, and half a command if
+      there is one.  Volume, speed, pitch and bend stay.
+    */
+    void dropSpeech();
+
     string about(bool swappedPorts) const override {
       return Controller::about(swappedPorts) + myAboutString;
     }
@@ -121,7 +127,8 @@ class AtariVox : public SaveKey
 
     // Joystick underneath (Arena branch idea): on RetroN 77 the emulated
     // AtariVox takes the place of the second joystick, so directions/fire
-    // must keep working; pin 3 stays joystick-left until I2C is used.
+    // must keep working: "down" shares pin 2 with READY, and pin 3 stays
+    // joystick-left until I2C is used.
     // Empty in a QuadTari slot.
     unique_ptr<Joystick> myJoystick;
 

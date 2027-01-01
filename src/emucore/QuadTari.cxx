@@ -84,11 +84,11 @@ QuadTari::QuadTari(Jack jack, const OSystem& osystem, const System& system,
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 unique_ptr<Controller> QuadTari::addController(Controller::Type type, bool second)
 {
-  const Controller::onMessageCallback callback = [&os = myOSystem]
-    (string_view msg) {
+  const Controller::onMessageCallbackForced callback = [&os = myOSystem]
+    (string_view msg, bool force) {
       const bool devSettings = os.settings().getBool("dev.settings");
-      if(os.settings().getBool(devSettings ? "dev.extaccess" : "plr.extaccess"))
-        os.frameBuffer().showTextMessage(msg);
+      if(force || os.settings().getBool(devSettings ? "dev.extaccess" : "plr.extaccess"))
+        os.frameBuffer().showTextMessage(msg, MessagePosition::BottomCenter, force);
     };
 
   switch(type)
@@ -177,10 +177,30 @@ void QuadTari::update()
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void QuadTari::reset()
+{
+  myFirstController->reset();
+  mySecondController->reset();
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void QuadTari::flush()
 {
   myFirstController->flush();
   mySecondController->flush();
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+bool QuadTari::load(Serializer& in)
+{
+  if(!Controller::load(in))
+    return false;
+
+  // What an AtariVox is saying belongs to the time we are leaving
+  for(const auto* controller: {&myFirstController, &mySecondController})
+    if((*controller)->type() == Controller::Type::AtariVox)
+      static_cast<AtariVox&>(**controller).dropSpeech();
+  return true;
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

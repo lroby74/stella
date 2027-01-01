@@ -1052,8 +1052,10 @@ void Console::resolveMemory(Controller::Type& left, Controller::Type& right,
       // The second player plays with what the first one has
       if(first == Type::Unknown)
       {
-        first = ControllerDetector::detectType(image, size, Type::Unknown,
-            Controller::Jack::Left, myOSystem.settings(), true);
+        first = left == Type::QuadTari ? slot(PropType::Controller_Left1) : left;
+        if(first == Type::Unknown)
+          first = ControllerDetector::detectType(image, size, Type::Unknown,
+              Controller::Jack::Left, myOSystem.settings(), true);
         if(isMemory(first) || first == Type::QuadTari)
           first = Type::Joystick;
       }
@@ -1067,9 +1069,15 @@ void Console::resolveMemory(Controller::Type& left, Controller::Type& right,
       // on the real machine it cannot be there together with the memory
       else if(second == Type::Unknown || (voice && second == Type::Joystick))
         second = memory;
-      plug(PropType::Controller_Right1, first);
-      plug(PropType::Controller_Right2, second);
     }
+
+    // With a QuadTari on both sides the games look for the second player in the
+    // first socket, and for the memory in the other one
+    if(left == Type::QuadTari && isMemory(first) && !isMemory(second))
+      std::swap(first, second);
+
+    plug(PropType::Controller_Right1, first);
+    plug(PropType::Controller_Right2, second);
 
     // Without a QuadTari on the left the game does not switch between the
     // sockets, and talks to the memory directly
@@ -1258,12 +1266,12 @@ unique_ptr<Controller> Console::getControllerPort(
     case Controller::Type::AtariVox:
     {
       const FSNode nvramfile = SaveKey::eepromFile(myOSystem.nvramDir(), type);
-      const Controller::onMessageCallback callback = [&os = myOSystem]
-      (string_view msg)
+      const Controller::onMessageCallbackForced callback = [&os = myOSystem]
+      (string_view msg, bool force)
         {
           const bool devSettings = os.settings().getBool("dev.settings");
-          if(os.settings().getBool(devSettings ? "dev.extaccess" : "plr.extaccess"))
-            os.frameBuffer().showTextMessage(msg);
+          if(force || os.settings().getBool(devSettings ? "dev.extaccess" : "plr.extaccess"))
+            os.frameBuffer().showTextMessage(msg, MessagePosition::BottomCenter, force);
         };
       controller = make_unique<AtariVox>(port, myEvent, *mySystem,
           myOSystem.settings().getString("avoxport"), nvramfile, callback);
@@ -1272,12 +1280,12 @@ unique_ptr<Controller> Console::getControllerPort(
     case Controller::Type::SaveKey:
     {
       const FSNode nvramfile = SaveKey::eepromFile(myOSystem.nvramDir(), type);
-      const Controller::onMessageCallback callback = [&os = myOSystem]
-      (string_view msg)
+      const Controller::onMessageCallbackForced callback = [&os = myOSystem]
+      (string_view msg, bool force)
         {
           const bool devSettings = os.settings().getBool("dev.settings");
-          if(os.settings().getBool(devSettings ? "dev.extaccess" : "plr.extaccess"))
-            os.frameBuffer().showTextMessage(msg);
+          if(force || os.settings().getBool(devSettings ? "dev.extaccess" : "plr.extaccess"))
+            os.frameBuffer().showTextMessage(msg, MessagePosition::BottomCenter, force);
         };
       controller = make_unique<SaveKey>(port, myEvent, *mySystem, nvramfile, callback);
       break;

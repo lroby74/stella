@@ -15,6 +15,10 @@
 // this file, and for a DISCLAIMER OF ALL WARRANTIES.
 //============================================================================
 
+#include <cstdio>
+#include <fstream>
+#include <mutex>
+
 #include "System.hxx"
 #include "MT24LC256.hxx"
 
@@ -42,30 +46,32 @@
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 MT24LC256::MT24LC256(const FSNode& eepromfile, const System& system,
-                     const Controller::onMessageCallback& callback)
+                     const Controller::onMessageCallbackForced& callback)
   : mySystem{system},
     myCallback{callback},
     myDataFile{eepromfile}
 {
   // Load the data from an external file (if it exists)
-  bool fileValid = false;
-  try
-  {
-    // A valid file must be 32768 bytes; otherwise we create a new one
-    if(myDataFile.read(myData) == FLASH_SIZE)
-      fileValid = true;
-  }
-  catch(...)
-  {
-    fileValid = false;
-  }
+  const auto load = [this](const FSNode& file) {
+    // A valid file must be 32768 bytes
+    try { return file.read(myData) == FLASH_SIZE; }
+    catch(...) { return false; }
+  };
 
-  if(!fileValid)
+  if(!load(myDataFile))
   {
-    myData = make_unique<uInt8[]>(FLASH_SIZE);
-    std::fill_n(myData.get(), FLASH_SIZE, INITIAL_VALUE);
-    myDataChanged = true;
-   }
+    // Perhaps the power went in the last moment of the very first save.  If
+    // not, we start with an empty one; there will be a file when there is
+    // something to keep
+    FSNode copy(myDataFile.getPath() + ".new");
+    if(load(copy))
+      myDataChanged = !copy.rename(myDataFile.getPath());
+    else
+    {
+      myData = make_unique<uInt8[]>(FLASH_SIZE);
+      std::fill_n(myData.get(), FLASH_SIZE, INITIAL_VALUE);
+    }
+  }
 
   // Then initialize the I2C state
   jpee_init();
@@ -83,20 +89,46 @@ MT24LC256::~MT24LC256()
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 bool MT24LC256::store(const ByteBuffer& data, const FSNode& file)
 {
+  // Two controllers can have the same file, and write it at the same time
+  static std::mutex mutex;
+  const std::lock_guard<std::mutex> lock(mutex);
+
+  const string path = file.getPath(), copyPath = path + ".new";
+  bool ok = false;
+
   // Write a copy next to the file and then put it in its place: if the power
   // goes half way, the old file is still there
   try
   {
-    FSNode copy(file.getPath() + ".new");
-    if(copy.write(data, FLASH_SIZE) == FLASH_SIZE && copy.rename(file.getPath()))
+    FSNode copy(copyPath);
+    if(copy.write(data, FLASH_SIZE) == FLASH_SIZE && copy.rename(path))
       return true;
   }
   catch(...) { }
 
-  // No room for a copy, or no renaming over an existing file here
-  try { return file.write(data, FLASH_SIZE) == FLASH_SIZE; }
-  catch(...) { cerr << "ERROR writing MT24LC256 data file\n"; }
-  return false;
+  // No room for a copy, or no renaming over an existing file here: write over
+  // the old data, without emptying the file first (unless it has another size:
+  // then there is nothing in it worth keeping)
+  std::fstream old(path, std::ios::in | std::ios::out | std::ios::binary | std::ios::ate);
+  if(old.is_open() && old.tellp() == static_cast<std::streamoff>(FLASH_SIZE))
+  {
+    old.seekp(0);
+    old.write(reinterpret_cast<const char*>(data.get()), FLASH_SIZE);
+    old.close();
+    ok = !old.fail();
+  }
+  else
+  {
+    old.close();
+    try { ok = file.write(data, FLASH_SIZE) == FLASH_SIZE; }
+    catch(...) { }
+  }
+
+  if(ok)
+    std::remove(copyPath.c_str());
+  else
+    cerr << "ERROR writing MT24LC256 data file\n";
+  return ok;
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -119,18 +151,26 @@ void MT24LC256::flush()
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void MT24LC256::autosave()
 {
-  // Wait for a second without any write, and after that for at least five
-  // more before the next time
-  constexpr uInt64 QUIET = 1'200'000, PAUSE = 6'000'000;
+  // Wait for a second without any write, but not for more than five in all,
+  // and after that for at least five more before the next time (for a minute,
+  // if the card does not take them)
+  constexpr uInt64 SECOND = 1'200'000, PAUSE = 5 * SECOND, RETRY = 60 * SECOND;
   const uInt64 now = mySystem.cycles();
 
-  if(now < myCyclesWhenDataChanged || now + PAUSE < myCyclesForNextSave)
-    myCyclesWhenDataChanged = myCyclesForNextSave = now;  // the clock restarted
+  if(now < myCyclesLastSeen)  // the clock restarted
+    myCyclesOfFirstChange = myCyclesWhenDataChanged = myCyclesForNextSave = now;
+  myCyclesLastSeen = now;
 
   if(!myWriterDone || (!myDataChanged && !myWriterFailed))
     return;
+  if(myWriterFailed)
+  {
+    myCyclesForNextSave = now + RETRY;
+    myCallback("Not saved: is the card full?", true);
+  }
   joinWriter();
-  if(now < myCyclesWhenDataChanged + QUIET || now < myCyclesForNextSave)
+  if(now < myCyclesForNextSave ||
+     (now < myCyclesWhenDataChanged + SECOND && now < myCyclesOfFirstChange + PAUSE))
     return;
 
   ByteBuffer copy = make_unique<uInt8[]>(FLASH_SIZE);
@@ -299,11 +339,13 @@ void MT24LC256::jpee_data_stop()
     }
     for (int i=3; i<jpee_pptr; i++)
     {
-      myDataChanged = true;
       myCyclesWhenDataChanged = mySystem.cycles();
+      if(!myDataChanged)
+        myCyclesOfFirstChange = myCyclesWhenDataChanged;
+      myDataChanged = true;
       myPageHit[jpee_address / PAGE_SIZE] = true;
 
-      myCallback("AtariVox/SaveKey EEPROM write");
+      myCallback("AtariVox/SaveKey EEPROM write", false);
 
       myData[(jpee_address++) & jpee_sizemask] = jpee_packet[i];
       if (!(jpee_address & jpee_pagemask))
@@ -410,7 +452,7 @@ void MT24LC256::jpee_clock_fall()
       jpee_state=3;
       myPageHit[jpee_address / PAGE_SIZE] = true;
 
-      myCallback("AtariVox/SaveKey EEPROM read");
+      myCallback("AtariVox/SaveKey EEPROM read", false);
 
       jpee_nb = (myData[jpee_address & jpee_sizemask] << 1) | 1;  /* Fall through */
       JPEE_LOG2("I2C_READ(%04X=%02X)",jpee_address,jpee_nb/2)

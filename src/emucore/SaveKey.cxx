@@ -21,7 +21,7 @@
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 SaveKey::SaveKey(Jack jack, const Event& event, const System& system,
-                 const FSNode& eepromfile, const onMessageCallback& callback,
+                 const FSNode& eepromfile, const onMessageCallbackForced& callback,
                  Type type)
   : Controller(jack, event, system, type),
     myEEPROM{make_unique<MT24LC256>(eepromfile, system, callback)}
@@ -32,7 +32,7 @@ SaveKey::SaveKey(Jack jack, const Event& event, const System& system,
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 SaveKey::SaveKey(Jack jack, const Event& event, const System& system,
-                 const FSNode& eepromfile, const onMessageCallback& callback)
+                 const FSNode& eepromfile, const onMessageCallbackForced& callback)
   : SaveKey(jack, event, system, eepromfile, callback, Controller::Type::SaveKey)
 {
 }

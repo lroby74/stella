@@ -46,7 +46,7 @@ class SaveKey : public Controller
       @param callback   Called to pass messages back to the parent controller
     */
     SaveKey(Jack jack, const Event& event, const System& system,
-            const FSNode& eepromfile, const onMessageCallback& callback);
+            const FSNode& eepromfile, const onMessageCallbackForced& callback);
     ~SaveKey() override;
 
   protected:
@@ -56,7 +56,7 @@ class SaveKey : public Controller
     */
     SaveKey(Jack jack, const Event& event, const System& system,
             const FSNode& eepromfile,
-            const onMessageCallback& callback, Type type);
+            const onMessageCallbackForced& callback, Type type);
 
   public:
     using Controller::read;
