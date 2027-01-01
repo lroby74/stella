@@ -64,6 +64,10 @@ void FileListWidget::setDirectory(const FSNode& node, string_view select)
     name = tmp.getName();
     tmp = tmp.getParent();
   }
+  // The root has no parent, but when we start from there it is the place to come
+  // back to (on a RetroN 77 the folder with the ROMs is the root)
+  if(_history.empty())
+    _history.emplace_back(tmp, fixPath(name));
   // History is in reverse order; we need to fix that
   std::reverse(_history.begin(), _history.end());
   _currentHistory = std::prev(_history.end(), 1);
@@ -114,14 +118,14 @@ void FileListWidget::setLocation(const FSNode& node, string_view select)
       if(name == "..")
         _iconTypeList.push_back(IconType::updir);
       else
-        _iconTypeList.push_back(getIconType(file.getPath()));
+        _iconTypeList.push_back(getIconType(file));
     }
     else
     {
       const string& displayName = _showFileExtensions ? name : file.getNameWithExt(EmptyString);
 
       list.push_back(displayName);
-      _iconTypeList.push_back(getIconType(file.getPath()));
+      _iconTypeList.push_back(getIconType(file));
     }
   }
   extendLists(list);
@@ -156,10 +160,10 @@ void FileListWidget::getChildren(const FSNode::CancelCheck& isCancelled)
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-FileListWidget::IconType FileListWidget::getIconType(string_view path) const
+FileListWidget::IconType FileListWidget::getIconType(const FSNode& node) const
 {
-  const FSNode node(path);
-
+  // The node already knows what it is; asking the file system again, for every
+  // file of a large folder, takes seconds on a FAT
   if(node.isDirectory())
   {
     return BSPF::endsWithIgnoreCase(node.getName(), ".zip")

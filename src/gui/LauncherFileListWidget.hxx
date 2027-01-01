@@ -74,7 +74,7 @@ class LauncherFileListWidget : public FileListWidget
     void userFavor(string_view path);
     void addFolder(StringList& list, int& offset, string_view name, IconType icon);
     void extendLists(StringList& list) override;
-    IconType getIconType(string_view path) const override;
+    IconType getIconType(const FSNode& node) const override;
     const Icon* getIcon(int i) const override;
     bool fullPathToolTip() const override { return myInVirtualDir; }
 

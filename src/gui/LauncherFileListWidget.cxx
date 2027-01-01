@@ -170,7 +170,7 @@ void LauncherFileListWidget::extendLists(StringList& list)
   if(instance().settings().getBool("favorites") && sameLocation(_node, romNode))
   {
     // Add virtual directories behind ".."
-    int offset = _fileList.begin()->getName() == ".." ? 1 : 0;
+    int offset = !_fileList.empty() && _fileList.front().getName() == ".." ? 1 : 0;
 
     if(!myFavorites->userList().empty())
       addFolder(list, offset, user_name, IconType::userdir);
@@ -259,7 +259,7 @@ void LauncherFileListWidget::userFavor(string_view path)
     pos++;
   }
   if(pos < _iconTypeList.size())
-    _iconTypeList[pos] = getIconType(path);
+    _iconTypeList[pos] = getIconType(FSNode(path));
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -281,12 +281,11 @@ void LauncherFileListWidget::removeAllRecent()
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-FileListWidget::IconType LauncherFileListWidget::getIconType(string_view path) const
+FileListWidget::IconType LauncherFileListWidget::getIconType(const FSNode& node) const
 {
-  if(!isUserFavorite(path))
-    return FileListWidget::getIconType(path);
+  if(!isUserFavorite(node.getPath()))
+    return FileListWidget::getIconType(node);
 
-  const FSNode node(path);
   if(node.isDirectory())
     return BSPF::endsWithIgnoreCase(node.getName(), ".zip")
       ? IconType::favzip : IconType::favdir;

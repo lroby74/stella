@@ -111,13 +111,16 @@ size_t FSNodePOSIX::getSize() const
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 bool FSNodePOSIX::hasParent() const
 {
-  return !_path.empty() && _path != ROOT_DIR;
+  // Also when ROOT_DIR is another folder, the way up ends at the real root:
+  // above it there is only itself, and a loop walking up the parents would
+  // never end
+  return !_path.empty() && _path != ROOT_DIR && _path != "/";
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 AbstractFSNodePtr FSNodePOSIX::getParent() const
 {
-  if (_path == ROOT_DIR)
+  if (_path == ROOT_DIR || _path == "/")
     return nullptr;
 
   return make_unique<FSNodePOSIX>(stemPathComponent(_path));
