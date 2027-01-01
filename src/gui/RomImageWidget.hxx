@@ -58,6 +58,13 @@ class RomImageWidget : public Widget
   private:
     void parseProperties(const FSNode& node, bool full = true);
   #ifdef IMAGE_SUPPORT
+    /**
+      The names of all the files in the folder with the images.  There can be
+      thousands of them, so the list is kept until the folder changes (where
+      the system tells when that was).
+    */
+    const StringList& folderNames();
+
     bool getImageList(const string& propName, const string& romName,
                       const string& oldFileName);
     bool tryImageFormats(string& fileName);
@@ -141,6 +148,12 @@ class RomImageWidget : public Widget
 
     // Contains the list of image names for the current ROM
     FSList myImageList;
+
+    // The names of the files in the folder with the images, which folder that
+    // is, and when it was last changed (0 if the system does not tell)
+    StringList myFolderNames;
+    string myFolderPath;
+    Int64 myFolderTime{0};
 
     // Index of currently displayed image
     size_t myImageIdx{0};

@@ -15,7 +15,10 @@
 // this file, and for a DISCLAIMER OF ALL WARRANTIES.
 //============================================================================
 
-#include <regex>
+#if defined(BSPF_UNIX) && !defined(__APPLE__)
+  #include <sys/stat.h>
+#endif
+
 #include "EventHandler.hxx"
 #include "Dialog.hxx"
 #include "FBSurface.hxx"
@@ -28,6 +31,20 @@
 #include "TimerManager.hxx"
 
 #include "RomImageWidget.hxx"
+
+#ifdef IMAGE_SUPPORT
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+// When a folder was last changed, or 0 if we cannot tell on this system
+static Int64 folderTime(const string& path)
+{
+#if defined(BSPF_UNIX) && !defined(__APPLE__)
+  struct stat st{};
+  if(stat(path.c_str(), &st) == 0)
+    return static_cast<Int64>(st.st_mtim.tv_sec) * 1'000'000'000 + st.st_mtim.tv_nsec;
+#endif
+  return 0;
+}
+#endif
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 RomImageWidget::RomImageWidget(GuiObject* boss, const GUI::Font& font,
@@ -145,16 +162,29 @@ void RomImageWidget::parseProperties(const FSNode& node, bool full)
     myLabel.clear();
 
     // Get a valid filename representing a snapshot file for this rom and load the snapshot
-    const string& path = instance().snapshotLoadDir().getPath();
+    const string path = instance().snapshotLoadDir().getPath();
+
+    // Do not ask for a file that is not there: on a FAT it takes a walk through
+    // the whole folder to find out.  A name with a folder in it is another story,
+    // and there is nothing to gain where the list has to be read each time
+    const StringList* const names = folderTime(path) != 0 ? &folderNames() : nullptr;
+    const auto maybe = [names](const string& name) {
+      return names == nullptr || BSPF::contains(name, FSNode::PATH_SEPARATOR) ||
+        std::any_of(names->cbegin(), names->cend(), [&name](const string& file) {
+          return file.size() == name.size() + 4 &&
+                 BSPF::equalsIgnoreCase(string_view(file).substr(0, name.size()), name);
+        });
+    };
 
     // 1. Try to load first snapshot by property name
-    string fileName = path + myProperties.get(PropType::Cart_Name);
-    tryImageFormats(fileName);
+    const string& propName = myProperties.get(PropType::Cart_Name);
+    string fileName = path + propName;
+    mySurfaceIsValid = maybe(propName) && tryImageFormats(fileName);
     if(!mySurfaceIsValid)
     {
       // 2. If none exists, try to load first snapshot by ROM file name
       fileName = path + node.getName();
-      tryImageFormats(fileName);
+      mySurfaceIsValid = maybe(node.getName()) && tryImageFormats(fileName);
     }
     if(mySurfaceIsValid)
       myImageList.emplace_back(fileName);
@@ -224,23 +254,55 @@ void RomImageWidget::toggleImageZoom()
 
 #ifdef IMAGE_SUPPORT
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+const StringList& RomImageWidget::folderNames()
+{
+  const string path = instance().snapshotLoadDir().getPath();
+  const Int64 time = folderTime(path);
+
+  if(time == 0 || time != myFolderTime || path != myFolderPath)
+  {
+    FSList files;
+    const FSNode node(path);
+    node.getChildren(files, FSNode::ListMode::FilesOnly,
+                     [](const FSNode&) { return true; }, false, false);
+
+    myFolderNames.clear();
+    myFolderNames.reserve(files.size());
+    for(const auto& file: files)
+      myFolderNames.push_back(file.getName());
+    myFolderPath = path;
+    myFolderTime = time;
+  }
+  return myFolderNames;
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 bool RomImageWidget::getImageList(const string& propName, const string& romName,
                                   const string& oldFileName)
 {
-  const std::regex symbols{R"([-[\]{}()*+?.,\^$|#])"}; // \s
-  const string rgxPropName = std::regex_replace(propName, symbols, R"(\$&)");
-  const string rgxRomName  = std::regex_replace(romName,  symbols, R"(\$&)");
-  // Look for <name.png|jpg> or <name_#.png|jpg> (# is a number)
-  const std::regex rgx("^(" + rgxPropName + "|" + rgxRomName + ")(_\\d+)?\\.(png|jpg)$");
+  // Look for <name.png|jpg> or <name_#.png|jpg> (# is a number).  This is done
+  // for every game the launcher stops at, so it has to be quick
+  const auto isImageOf = [](string_view file, string_view name)
+  {
+    if(!file.starts_with(name))
+      return false;
+    file.remove_prefix(name.size());
 
-  const FSNode::NameFilter filter = ([&](const FSNode& node) {
-      return std::regex_match(node.getName(), rgx);
+    if(file.starts_with('_'))
+    {
+      const size_t end = file.find_first_not_of("0123456789", 1);
+      if(end == 1 || end == string_view::npos)
+        return false;
+      file.remove_prefix(end);
     }
-  );
+    return file == ".png" || file == ".jpg";
+  };
 
   // Find all images matching the given names and the extension
-  const FSNode node(instance().snapshotLoadDir().getPath());
-  node.getChildren(myImageList, FSNode::ListMode::FilesOnly, filter, false, false);
+  const string path = instance().snapshotLoadDir().getPath();
+  for(const auto& file: folderNames())
+    if(isImageOf(file, propName) || isImageOf(file, romName))
+      myImageList.emplace_back(path + file);
 
   // Sort again, not considering extensions, else <filename.png|jpg> would be at
   // the end of the list
