@@ -143,12 +143,12 @@ void R77HelpDialog::updateStrings(uInt8 page, uInt8 lines, string& title)
       ADD_BIND("Left", "LOAD", "Previous dialog element");
       ADD_BIND("Right", "MODE", "Next dialog element");
       ADD_BIND("Button 1", "SKILL P1", "Select element");
-      ADD_BIND("\\c2Button 2", "SKILL P2", "OK");
-      ADD_BIND("\\c2Button 3", "4:3,16:9", "Previous tab");
+      ADD_BIND("\\c2Button 2", "\\c2-", "OK");
+      ADD_BIND("\\c2Button 4", "4:3,16:9", "Previous tab");
       ADD_BIND(" or Button ", "1+Left", "");
-      ADD_BIND("\\c2Button 4", "FRY", "Next tab");
+      ADD_BIND("\\c2Button 3", "FRY", "Next tab");
       ADD_BIND(" or Button ", "1+Right", "");
-      ADD_BIND("\\c2Button 6", "\\c2-", "Cancel");
+      ADD_BIND("\\c2Button 6", "SKILL P2", "Cancel");
       break;
 
     case 4:
