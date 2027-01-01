@@ -36,6 +36,9 @@ namespace R77Hardware {
   // emulare. 480000 e' il pavimento dichiarato dallo script.bin: sotto il
   // kernel non scende. Zero vuol dire "stessa del gioco", cioe' spento.
   static constexpr int CPU_IDLE_KHZ =  480000;
+  // Quella di fabbrica: con il file assente, rovinato o senza la riga, e per
+  // il pulsante "Defaults". Non 1200: su questa console si pianta.
+  static constexpr int CPU_DEFAULT_KHZ = CPU_MID_KHZ;
   static constexpr int CPU_IDLE_OFF =       0;
 
   static constexpr int GPU_BOOT_MHZ = 252;     // come parte il driver
@@ -49,7 +52,7 @@ namespace R77Hardware {
 
   struct Config
   {
-    int cpuKHz{CPU_OC_KHZ};
+    int cpuKHz{CPU_DEFAULT_KHZ};
     int cpuIdleKHz{CPU_IDLE_KHZ};
     int gpuMHz{GPU_BOOT_MHZ};
     int dramMHz{DRAM_STD_MHZ};
@@ -60,7 +63,8 @@ namespace R77Hardware {
       predefiniti. Tiene conto anche del vecchio DONT_OVERCLOCK. */
   Config load();
 
-  /** Riscrive /mnt/sys/settings conservando tutte le altre righe. */
+  /** Riscrive /mnt/sys/settings conservando tutte le altre righe. Falso se
+      la scheda e' piena o non si puo' scrivere: allora resta il file di prima. */
   bool save(const Config& config);
 
   /** Quanti fotogrammi far girare al banco di prova (riga "BENCH="), 0 se
@@ -103,8 +107,10 @@ namespace R77Hardware {
   std::string rawInput();
 
   /** Scrive sulla microSD lo SPL con il clock DRAM richiesto e lo rilegge
-      per conferma. Ha effetto al prossimo avvio. In caso di errore torna
-      false e riempie 'error' con il motivo. */
+      per conferma. Prima controlla che il file sia intero: con un avvio
+      rovinato la console non parte piu'. Ha effetto al prossimo avvio. In
+      caso di errore torna false e riempie 'error' con il motivo (corto: va
+      in una riga della finestra). */
   bool applyDram(int mhz, std::string& error);
 
   /** Percorso del blob per un dato clock, vuoto se non c'e' sulla scheda. */

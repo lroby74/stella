@@ -19,16 +19,25 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <zlib.h>
+#include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
+
+// Un banco di prova puo' metterci davanti una console finta
+#ifndef R77_ROOT
+  #define R77_ROOT ""
+#endif
 
 namespace {
 
 const char* const SETTINGS_PATH = "/mnt/sys/settings";
 const char* const SETTINGS_TMP  = "/mnt/sys/settings.new";
-const char* const GPU_FREQ_PATH = "/sys/kernel/gpu/freq";
-const char* const SECOND_BTN_PATH = "/sys/kernel/atarikey/second_button";
-const char* const RAW_INPUT_PATH  = "/sys/kernel/atarikey/raw";
-const char* const SDCARD_PATH   = "/dev/mmcblk0";
+const char* const GPU_FREQ_PATH = R77_ROOT "/sys/kernel/gpu/freq";
+const char* const SECOND_BTN_PATH = R77_ROOT "/sys/kernel/atarikey/second_button";
+const char* const RAW_INPUT_PATH  = R77_ROOT "/sys/kernel/atarikey/raw";
+const char* const INPUT_PATH    = R77_ROOT "/sys/class/input";
+const char* const SDCARD_PATH   = R77_ROOT "/dev/mmcblk0";
 
 // Lo SPL sta a 8 KiB dall'inizio della scheda; la partizione comincia a
 // 1 MiB, quindi c'e' spazio in mezzo e non si tocca nessun file.
@@ -41,6 +50,92 @@ std::string trim(const std::string& s)
   if(first == std::string::npos) return "";
   const auto last = s.find_last_not_of(" \t\r\n");
   return s.substr(first, last - first + 1);
+}
+
+// Il valore di una riga del file: senza le virgolette, che per lo script di
+// avvio non contano.
+std::string valueOf(const std::string& s)
+{
+  std::string v = trim(s);
+  if(v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front())
+    v = trim(v.substr(1, v.size() - 2));
+  return v;
+}
+
+// Scrive un file intero, fino alla scheda. L'errore di una scheda piena arriva
+// solo quando i dati escono dalla memoria: finche' non si e' chiuso il file
+// non si sa niente.
+bool writeWhole(const char* path, const std::string& text)
+{
+  const int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  if(fd < 0) return false;
+
+  size_t done = 0;
+  while(done < text.size())
+  {
+    const ssize_t n = write(fd, text.data() + done, text.size() - done);
+    if(n <= 0) break;
+    done += static_cast<size_t>(n);
+  }
+  const bool ok = done == text.size() && fsync(fd) == 0;
+  return close(fd) == 0 && ok;
+}
+
+// Un file di avvio e' fatto di due pezzi: lo SPL, con l'intestazione che cerca
+// la ROM del processore ("eGON.BT0", somma di controllo, misura), e a 32 KiB
+// U-Boot nel suo formato, con due CRC. Se uno non torna, la console non parte.
+bool validBootImage(const std::vector<char>& image)
+{
+  constexpr size_t UBOOT_IN_IMAGE = 32 * 1024, HEADER = 64;
+  const auto* const b = reinterpret_cast<const unsigned char*>(image.data());
+  const auto le32 = [b](size_t i) {
+    return static_cast<uint32_t>(b[i]) | static_cast<uint32_t>(b[i + 1]) << 8 |
+           static_cast<uint32_t>(b[i + 2]) << 16 | static_cast<uint32_t>(b[i + 3]) << 24;
+  };
+  const auto be32 = [b](size_t i) {
+    return static_cast<uint32_t>(b[i]) << 24 | static_cast<uint32_t>(b[i + 1]) << 16 |
+           static_cast<uint32_t>(b[i + 2]) << 8 | static_cast<uint32_t>(b[i + 3]);
+  };
+
+  if(image.size() < UBOOT_IN_IMAGE + HEADER || std::memcmp(b + 4, "eGON.BT0", 8) != 0)
+    return false;
+
+  const uint32_t splSize = le32(16);
+  if(splSize < 1024 || splSize > UBOOT_IN_IMAGE || splSize % 4 != 0)
+    return false;
+  uint32_t sum = 0x5F0A6C39;              // sta al posto della somma stessa
+  for(size_t i = 0; i < splSize; i += 4)
+    if(i != 12)
+      sum += le32(i);
+  if(sum != le32(12))
+    return false;
+
+  const unsigned char* const u = b + UBOOT_IN_IMAGE;
+  unsigned char header[HEADER];
+  std::memcpy(header, u, HEADER);
+  std::memset(header + 4, 0, 4);          // il suo CRC e' fatto con questi a zero
+  const uint32_t size = be32(UBOOT_IN_IMAGE + 12);
+  return be32(UBOOT_IN_IMAGE) == 0x27051956 &&
+         crc32(0, header, HEADER) == be32(UBOOT_IN_IMAGE + 4) &&
+         size <= image.size() - UBOOT_IN_IMAGE - HEADER &&
+         crc32(0, u + HEADER, size) == be32(UBOOT_IN_IMAGE + 24);
+}
+
+// Legge dalla scheda, non dalla copia che il kernel ne tiene in memoria.
+bool readBack(int fd, std::vector<char>& data)
+{
+  ioctl(fd, BLKFLSBUF, 0);
+  posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+  if(lseek(fd, UBOOT_OFFSET, SEEK_SET) != UBOOT_OFFSET) return false;
+
+  size_t done = 0;
+  while(done < data.size())
+  {
+    const ssize_t n = read(fd, data.data() + done, data.size() - done);
+    if(n <= 0) return false;
+    done += static_cast<size_t>(n);
+  }
+  return true;
 }
 
 bool writeSysfs(const std::string& path, const std::string& value)
@@ -83,9 +178,10 @@ R77Hardware::Config R77Hardware::load()
     if(eq == std::string::npos) continue;
 
     const std::string key = trim(line.substr(0, eq));
-    const std::string val = trim(line.substr(eq + 1));
+    const std::string val = valueOf(line.substr(eq + 1));
 
-    if(key == "CPU_FREQ")       { config.cpuKHz  = std::atoi(val.c_str()); haveCpu = true; }
+    // Vuota vale come assente, qui come nello script di avvio
+    if(key == "CPU_FREQ")       { config.cpuKHz  = std::atoi(val.c_str()); haveCpu = config.cpuKHz > 0; }
     else if(key == "CPU_IDLE")  { config.cpuIdleKHz = std::atoi(val.c_str()); }
     else if(key == "GPU_FREQ")  { config.gpuMHz  = std::atoi(val.c_str()); }
     else if(key == "DRAM_CLK")  { config.dramMHz = std::atoi(val.c_str()); }
@@ -97,7 +193,7 @@ R77Hardware::Config R77Hardware::load()
   if(!haveCpu && dontOverclock)
     config.cpuKHz = CPU_STD_KHZ;
 
-  if(config.cpuKHz  <= 0) config.cpuKHz  = CPU_OC_KHZ;
+  if(config.cpuKHz  <= 0) config.cpuKHz  = CPU_DEFAULT_KHZ;
   // Zero e' una scelta valida: vuol dire "nei menu tieni la stessa del gioco".
   // Un valore assurdo invece si riporta al pavimento.
   if(config.cpuIdleKHz < 0 || (config.cpuIdleKHz > 0 && config.cpuIdleKHz < CPU_IDLE_KHZ))
@@ -135,20 +231,23 @@ bool R77Hardware::save(const Config& config)
     }
   }
 
+  std::ostringstream out;
+
+  for(const auto& line: keep)
+    out << line << "\n";
+
+  out << "CPU_FREQ=" << config.cpuKHz  << "\n";
+  out << "CPU_IDLE=" << config.cpuIdleKHz << "\n";
+  out << "GPU_FREQ=" << config.gpuMHz  << "\n";
+  out << "DRAM_CLK=" << config.dramMHz << "\n";
+  out << "SECOND_BUTTON=" << config.secondButton << "\n";
+
+  // Il file buono si sostituisce solo con uno che e' arrivato intero sulla
+  // scheda: a scheda piena si perderebbero anche le righe dell'utente.
+  if(!writeWhole(SETTINGS_TMP, out.str()))
   {
-    std::ofstream out(SETTINGS_TMP, std::ios::trunc);
-    if(!out) return false;
-
-    for(const auto& line: keep)
-      out << line << "\n";
-
-    out << "CPU_FREQ=" << config.cpuKHz  << "\n";
-    out << "CPU_IDLE=" << config.cpuIdleKHz << "\n";
-    out << "GPU_FREQ=" << config.gpuMHz  << "\n";
-    out << "DRAM_CLK=" << config.dramMHz << "\n";
-    out << "SECOND_BUTTON=" << config.secondButton << "\n";
-
-    if(!out.good()) return false;
+    std::remove(SETTINGS_TMP);
+    return false;
   }
 
   const bool done = std::rename(SETTINGS_TMP, SETTINGS_PATH) == 0;
@@ -192,25 +291,25 @@ void R77Hardware::applyClocksForPlaying(bool playing)
     cacheValid = true;
   }
 
-  // Zero vuol dire "nei menu tieni le stesse del gioco": non si tocca niente.
-  if(cached.cpuIdleKHz == CPU_IDLE_OFF) return;
+  // Zero vuol dire "nei menu tieni le stesse del gioco".
+  const bool full = playing || cached.cpuIdleKHz == CPU_IDLE_OFF;
 
   // Nei menu non si sale mai sopra la scelta da gioco: chi ha messo 912 per
   // stare fresco vuole 480 nei menu, non ritrovarsi piu' in alto di prima.
-  applyCpu(playing ? cached.cpuKHz
-                   : std::min(cached.cpuIdleKHz, cached.cpuKHz));
+  applyCpu(full ? cached.cpuKHz
+                : std::min(cached.cpuIdleKHz, cached.cpuKHz));
 
   // Stessa logica per la GPU. Nei menu non c'e' niente che la impegni, quindi
   // scende al gradino piu' basso previsto dal menu e risale appena riparte
   // l'emulazione. Anche qui non si supera mai la scelta da gioco.
-  applyGpu(playing ? cached.gpuMHz
-                   : std::min(GPU_IDLE_MHZ, cached.gpuMHz));
+  applyGpu(full ? cached.gpuMHz
+                : std::min(GPU_IDLE_MHZ, cached.gpuMHz));
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 int R77Hardware::currentCpuKHz()
 {
-  return readInt("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq");
+  return readInt(R77_ROOT "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq");
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -224,28 +323,33 @@ int R77Hardware::currentTempC()
 {
   // Il sensore e' appeso a un dispositivo di ingresso chiamato "sunxi-ths",
   // e il numero di quel dispositivo non e' fisso: sullo stesso bus ci sono
-  // anche le due porte joystick. Quindi si cerca per nome.
-  DIR* dir = opendir("/sys/class/input");
-  if(dir == nullptr) return -1000;
+  // anche le due porte joystick. Quindi si cerca per nome, una volta sola: dopo
+  // non si sposta, e questa funzione si chiama di continuo.
+  static std::string tempPath;
 
-  std::string tempPath;
-  const struct dirent* entry = nullptr;
-
-  while((entry = readdir(dir)) != nullptr)
+  if(tempPath.empty())
   {
-    if(std::strncmp(entry->d_name, "input", 5) != 0) continue;
+    DIR* dir = opendir(INPUT_PATH);
+    if(dir == nullptr) return -1000;
 
-    const std::string base = std::string("/sys/class/input/") + entry->d_name;
-    std::ifstream nameFile(base + "/name");
-    std::string name;
+    const struct dirent* entry = nullptr;
 
-    if(nameFile && std::getline(nameFile, name) && trim(name) == "sunxi-ths")
+    while((entry = readdir(dir)) != nullptr)
     {
-      tempPath = base + "/temperature";
-      break;
+      if(std::strncmp(entry->d_name, "input", 5) != 0) continue;
+
+      const std::string base = std::string(INPUT_PATH) + "/" + entry->d_name;
+      std::ifstream nameFile(base + "/name");
+      std::string name;
+
+      if(nameFile && std::getline(nameFile, name) && trim(name) == "sunxi-ths")
+      {
+        tempPath = base + "/temperature";
+        break;
+      }
     }
+    closedir(dir);
   }
-  closedir(dir);
 
   if(tempPath.empty()) return -1000;
 
@@ -313,7 +417,7 @@ bool R77Hardware::applyCpu(int kHz)
   for(int core = 0; core < 4; ++core)
   {
     std::ostringstream path;
-    path << "/sys/devices/system/cpu/cpu" << core << "/cpufreq/scaling_setspeed";
+    path << R77_ROOT "/sys/devices/system/cpu/cpu" << core << "/cpufreq/scaling_setspeed";
     if(writeSysfs(path.str(), value))
       ok = true;
   }
@@ -349,7 +453,7 @@ bool R77Hardware::applyDram(int mhz, std::string& error)
   const std::string blob = dramBlobPath(mhz);
   if(blob.empty())
   {
-    error = "missing /mnt/sys/uboot/uboot-" + std::to_string(mhz) + "mhz.bin";
+    error = "no file for " + std::to_string(mhz) + " MHz";
     return false;
   }
 
@@ -357,48 +461,50 @@ bool R77Hardware::applyDram(int mhz, std::string& error)
   std::vector<char> image;
   {
     std::ifstream in(blob, std::ios::binary);
-    if(!in) { error = "cannot read " + blob; return false; }
+    if(!in) { error = "cannot read the file"; return false; }
     image.assign(std::istreambuf_iterator<char>(in),
                  std::istreambuf_iterator<char>());
   }
 
-  if(image.empty() || image.size() > UBOOT_MAX_SIZE)
+  if(image.size() > UBOOT_MAX_SIZE || !validBootImage(image))
   {
-    error = "implausible SPL size";
+    error = "the file is damaged";
     return false;
   }
 
   const int fd = open(SDCARD_PATH, O_RDWR | O_SYNC);
   if(fd < 0) { error = "cannot open the microSD"; return false; }
 
-  bool ok = false;
-  do
-  {
-    if(lseek(fd, UBOOT_OFFSET, SEEK_SET) != UBOOT_OFFSET)
-    { error = "seek failed"; break; }
+  // Quello che c'e' adesso, per rimetterlo se la scrittura va male: finche' la
+  // console e' accesa c'e' ancora modo di salvare la scheda.
+  std::vector<char> before(image.size());
+  const bool haveBefore = readBack(fd, before);
 
-    const ssize_t written = write(fd, image.data(), image.size());
-    if(written != static_cast<ssize_t>(image.size()))
-    { error = "incomplete write"; break; }
+  const auto put = [fd](const std::vector<char>& data) {
+    if(lseek(fd, UBOOT_OFFSET, SEEK_SET) != UBOOT_OFFSET) return false;
 
-    if(fsync(fd) != 0)
-    { error = "fsync failed"; break; }
+    size_t done = 0;
+    while(done < data.size())
+    {
+      const ssize_t n = write(fd, data.data() + done, data.size() - done);
+      if(n <= 0) return false;
+      done += static_cast<size_t>(n);
+    }
+    if(fsync(fd) != 0) return false;
 
     // Rilettura di conferma: se qui non combacia, meglio saperlo adesso
     // che al prossimo avvio davanti a uno schermo nero.
-    std::vector<char> check(image.size());
-    if(lseek(fd, UBOOT_OFFSET, SEEK_SET) != UBOOT_OFFSET)
-    { error = "seek back failed"; break; }
+    std::vector<char> check(data.size());
+    return readBack(fd, check) && check == data;
+  };
 
-    if(read(fd, check.data(), check.size()) != static_cast<ssize_t>(check.size()))
-    { error = "incomplete read back"; break; }
-
-    if(std::memcmp(image.data(), check.data(), image.size()) != 0)
-    { error = "read back does not match"; break; }
-
-    ok = true;
+  bool ok = (haveBefore && before == image) || put(image);
+  if(!ok)
+  {
+    error = "card error";
+    if(haveBefore && !put(before))
+      error = "card error, leave it on";
   }
-  while(false);
 
   close(fd);
   return ok;

@@ -396,11 +396,16 @@ void StellaSettingsDialog::handleCommand(CommandSender* sender, int cmd,
 
   #if defined(RETRON77)
     case kOverclock:
-      if(myOverclockDialog == nullptr)
-        myOverclockDialog = make_unique<OverclockDialog>(instance(), parent(),
-            _font, _w, _h);
+    {
+      // The limits are those of the screen, not of this window: it is narrower
+      uInt32 w = 0, h = 0;
+
+      getDynamicBounds(w, h);
+      myOverclockDialog = make_unique<OverclockDialog>(instance(), parent(),
+          _font, w, h);
       myOverclockDialog->open();
       break;
+    }
   #endif
 
     case kScanlinesChanged:

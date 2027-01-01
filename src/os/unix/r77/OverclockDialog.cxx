@@ -107,22 +107,35 @@ OverclockDialog::OverclockDialog(OSystem& osystem, DialogContainer& parent,
   // Il passo della PLL della DRAM e' di 24 MHz. Sopra 624 e' terreno
   // inesplorato: la tensione non si alza, e una DRAM instabile non rallenta,
   // corrompe. Si prova col memtester, non giocando.
+  //
+  // Solo i passi che si possono davvero scrivere: una scheda aggiornata col
+  // solo uImage puo' non avere la cartella sys/uboot.
   items.clear();
-  VarList::push_back(items, "720 MHz (OC)", 720);
-  VarList::push_back(items, "696 MHz (OC)", 696);
-  VarList::push_back(items, "672 MHz (OC)", 672);
-  VarList::push_back(items, "648 MHz (OC)", 648);
-  VarList::push_back(items, "624 MHz (std)", 624);
-  VarList::push_back(items, "504 MHz", 504);
-  VarList::push_back(items, "480 MHz", 480);
-  VarList::push_back(items, "408 MHz", 408);
+  {
+    const int inUse = R77Hardware::load().dramMHz;
+    const auto add = [&items, inUse](string_view name, int mhz) {
+      if(mhz == inUse || mhz == R77Hardware::DRAM_STD_MHZ ||
+         !R77Hardware::dramBlobPath(mhz).empty())
+        VarList::push_back(items, name, mhz);
+    };
+    add("720 MHz (OC)", 720);
+    add("696 MHz (OC)", 696);
+    add("672 MHz (OC)", 672);
+    add("648 MHz (OC)", 648);
+    add("624 MHz (std)", 624);
+    add("504 MHz", 504);
+    add("480 MHz", 480);
+    add("408 MHz", 408);
+  }
   myDramPopup = new PopUpWidget(this, font, xpos, ypos, pwidth, lineHeight,
                                 items, "DRAM       ", 0, kDramChanged);
   wid.push_back(myDramPopup);
   ypos += lineHeight + VGAP;
 
+  // Questa riga dice anche com'e' andata: quella di stato sotto si riscrive da
+  // sola tre volte al secondo, e un esito li' sparirebbe subito.
   myDramNote = new StaticTextWidget(this, font, xpos, ypos + 1,
-                                    "DRAM changes after reboot");
+                                    "                                            ");
   ypos += lineHeight + VGAP * 3;
 
   // --- Cosa fa il pulsante posteriore COLOR / B-W ------------------------
@@ -167,7 +180,7 @@ void OverclockDialog::loadConfig()
   const R77Hardware::Config config = R77Hardware::load();
 
   myCpuPopup->setSelected(std::to_string(config.cpuKHz),
-                          std::to_string(R77Hardware::CPU_OC_KHZ));
+                          std::to_string(R77Hardware::CPU_DEFAULT_KHZ));
   myCpuIdlePopup->setSelected(std::to_string(config.cpuIdleKHz),
                               std::to_string(R77Hardware::CPU_IDLE_KHZ));
   myGpuPopup->setSelected(std::to_string(config.gpuMHz),
@@ -181,7 +194,8 @@ void OverclockDialog::loadConfig()
   if(!R77Hardware::gpuControlAvailable())
     myGpuPopup->setEnabled(false);
 
-  myPendingDram = 0;
+  myShownDram = myDramPopup->getSelectedTag().toInt();
+  myDramNote->setLabel("DRAM changes after reboot");
   updateStatus();
 }
 
@@ -234,63 +248,62 @@ void OverclockDialog::updateStatus()
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void OverclockDialog::saveConfig()
 {
-  R77Hardware::Config config;
+  save();
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+bool OverclockDialog::save()
+{
+  // La DRAM resta quella del file finche' non e' riuscita la scrittura dello
+  // SPL: se fallisse, il file mentirebbe sullo stato della scheda.
+  R77Hardware::Config config = R77Hardware::load();
   config.cpuKHz     = myCpuPopup->getSelectedTag().toInt();
   config.cpuIdleKHz = myCpuIdlePopup->getSelectedTag().toInt();
   config.gpuMHz     = myGpuPopup->getSelectedTag().toInt();
-  config.dramMHz    = myDramPopup->getSelectedTag().toInt();
-
-  instance().settings().setValue("r77.temphotkey",
-                                 myHotkeyPopup->getSelectedTag().toInt() != 0);
-
-  // CPU e GPU: subito. Qui siamo dentro un menu, quindi si applica la
-  // frequenza da menu: quella da gioco entra appena si torna a giocare.
-  R77Hardware::applyCpu(config.cpuIdleKHz == R77Hardware::CPU_IDLE_OFF
-                        ? config.cpuKHz
-                        : std::min(config.cpuIdleKHz, config.cpuKHz));
-  if(R77Hardware::gpuControlAvailable())
-    R77Hardware::applyGpu(config.gpuMHz);
-
-  // DRAM: solo se e' stata davvero cambiata, e con conferma.
-  const R77Hardware::Config previous = R77Hardware::load();
 
   // Il secondo pulsante si azzera SEMPRE. Conservarlo com'era sulla scheda e'
   // stato un mio errore: quella riga, rimasta da una prova, spegneva le paddle
   // a ogni avvio senza che nel menu ci fosse piu' niente per accorgersene.
   config.secondButton = R77Hardware::SECOND_BUTTON_OFF;
 
-  if(config.dramMHz != previous.dramMHz)
-    myPendingDram = config.dramMHz;
+  instance().settings().setValue("r77.temphotkey",
+                                 myHotkeyPopup->getSelectedTag().toInt() != 0);
 
-  // La DRAM viene scritta nel file solo quando la scrittura dello SPL e'
-  // riuscita: se fallisse, il file mentirebbe sullo stato della scheda.
-  config.dramMHz = previous.dramMHz;
-  R77Hardware::save(config);
+  const bool saved = R77Hardware::save(config);
+  if(!saved)
+    myDramNote->setLabel("NOT SAVED: is the card full?");
 
+  // CPU e GPU: subito. Qui siamo dentro un menu, quindi si applica la
+  // frequenza da menu: quella da gioco entra appena si torna a giocare.
+  R77Hardware::applyClocksForPlaying(false);
   updateStatus();
-
-  if(myPendingDram != 0)
-    applyDramChoice();
+  return saved;
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void OverclockDialog::applyDramChoice()
 {
+  const int mhz = myDramPopup->getSelectedTag().toInt();
   StringList msg;
-  msg.push_back("Changing the DRAM clock rewrites U-Boot");
-  msg.push_back("on the microSD. It takes effect on reboot.");
-  msg.push_back("");
-  msg.push_back("Proceed?");
+  msg.push_back("Set the DRAM to " + std::to_string(mhz) + " MHz on the card?");
+  msg.push_back("It takes effect at the next power-on.");
+  if(mhz > R77Hardware::DRAM_STD_MHZ)
+  {
+    msg.push_back("");
+    msg.push_back("If the DRAM cannot stand it the console");
+    msg.push_back("will not start, and the card has to be");
+    msg.push_back("written again on a PC.");
+  }
 
   myMessage = make_unique<GUI::MessageBox>(this, _font, msg, _w - 16, _h,
-      kDramConfirm, "Write", "Cancel", "DRAM", false);
+      kDramConfirm, kDramCancel, "Write", "Cancel", "DRAM", false);
   myMessage->show();
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void OverclockDialog::setDefaults()
 {
-  myCpuPopup->setSelected(std::to_string(R77Hardware::CPU_OC_KHZ));
+  myCpuPopup->setSelected(std::to_string(R77Hardware::CPU_DEFAULT_KHZ));
   myCpuIdlePopup->setSelected(std::to_string(R77Hardware::CPU_IDLE_KHZ));
   myGpuPopup->setSelected(std::to_string(R77Hardware::GPU_BOOT_MHZ));
   myDramPopup->setSelected(std::to_string(R77Hardware::DRAM_STD_MHZ));
@@ -304,8 +317,11 @@ void OverclockDialog::handleCommand(CommandSender* sender, int cmd,
   switch(cmd)
   {
     case GuiObject::kOKCmd:
-      saveConfig();
-      if(myPendingDram == 0)
+      if(!save())
+        break;                              // resta aperta: il motivo e' a video
+      if(myDramPopup->getSelectedTag().toInt() != myShownDram)
+        applyDramChoice();                  // solo se e' stata davvero cambiata
+      else
         close();
       break;
 
@@ -315,27 +331,31 @@ void OverclockDialog::handleCommand(CommandSender* sender, int cmd,
 
     case kDramConfirm:
     {
+      const int mhz = myDramPopup->getSelectedTag().toInt();
       std::string error;
-      if(R77Hardware::applyDram(myPendingDram, error))
+      if(R77Hardware::applyDram(mhz, error))
       {
         R77Hardware::Config config = R77Hardware::load();
-        config.cpuKHz     = myCpuPopup->getSelectedTag().toInt();
-        config.cpuIdleKHz = myCpuIdlePopup->getSelectedTag().toInt();
-        config.gpuMHz     = myGpuPopup->getSelectedTag().toInt();
-        config.dramMHz    = myPendingDram;
-        R77Hardware::save(config);
-
-        myStatus->setLabel("DRAM written: power off and on");
+        config.dramMHz = mhz;
+        myShownDram = mhz;
+        myDramNote->setLabel(R77Hardware::save(config)
+            ? "DRAM written: turn the console off and on"
+            : "DRAM written, but the settings are not");
       }
       else
       {
-        myStatus->setLabel("DRAM not written: " + error);
-        myDramPopup->setSelected(std::to_string(R77Hardware::load().dramMHz));
+        myDramPopup->setSelected(std::to_string(myShownDram));
+        myDramNote->setLabel("DRAM not written: " + error);
       }
-
-      myPendingDram = 0;
       break;
     }
+
+    case kDramCancel:
+      // Annullata vuol dire annullata: la voce torna quella di prima, e il
+      // prossimo OK non la ripropone
+      myDramPopup->setSelected(std::to_string(myShownDram));
+      myDramNote->setLabel("DRAM not changed");
+      break;
 
     default:
       Dialog::handleCommand(sender, cmd, data, id);

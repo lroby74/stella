@@ -42,6 +42,7 @@ class OverclockDialog : public Dialog
     void tick() override;
     void updateStatus();
     void applyDramChoice();
+    bool save();
 
     PopUpWidget* myCpuPopup{nullptr};
     PopUpWidget* myCpuIdlePopup{nullptr};
@@ -56,14 +57,16 @@ class OverclockDialog : public Dialog
 
     unique_ptr<GUI::MessageBox> myMessage;
 
-    int myPendingDram{0};
+    // La DRAM che la finestra mostrava aprendosi: si scrive solo se cambia
+    int myShownDram{0};
     int myTickCount{0};
 
     enum {
       kCpuChanged  = 'OCcp',
       kGpuChanged  = 'OCgp',
       kDramChanged = 'OCdr',
-      kDramConfirm = 'OCdc'
+      kDramConfirm = 'OCdc',
+      kDramCancel  = 'OCdx'
     };
 
     // Following constructors and assignment operators not supported
