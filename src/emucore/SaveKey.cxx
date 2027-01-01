@@ -100,6 +100,58 @@ void SaveKey::close()
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void SaveKey::flush()
+{
+  if(myEEPROM)
+    myEEPROM->flush();
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void SaveKey::update()
+{
+  if(myEEPROM)
+    myEEPROM->autosave();
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+FSNode SaveKey::eepromFile(const FSNode& nvramDir, Type type)
+{
+  FSNode saveKey = nvramDir, atariVox = nvramDir;
+  saveKey /= "savekey_eeprom.dat";
+  atariVox /= "atarivox_eeprom.dat";
+
+#if defined(RETRON77)
+  // The first versions with the emulated AtariVox could leave a second file
+  // with part of the high scores.  Bring them together once: the pages that
+  // are still blank in the SaveKey file are taken from the other one.
+  constexpr size_t SIZE = MT24LC256::FLASH_SIZE, PAGE = MT24LC256::PAGE_SIZE;
+  const auto load = [](const FSNode& file, ByteBuffer& data) {
+    try { return file.exists() && file.read(data) == SIZE; }
+    catch(...) { return false; }
+  };
+  ByteBuffer ours, theirs;
+
+  if(load(atariVox, theirs))
+  {
+    if(!load(saveKey, ours))
+      ours = std::move(theirs);
+    else
+      for(size_t page = 0; page < SIZE; page += PAGE)
+        if(std::all_of(ours.get() + page, ours.get() + page + PAGE,
+                       [](uInt8 b) { return b == MT24LC256::INITIAL_VALUE; }))
+          std::copy_n(theirs.get() + page, PAGE, ours.get() + page);
+
+    // Only when the result is safely in place the old file steps aside
+    if(MT24LC256::store(ours, saveKey))
+      atariVox.rename(atariVox.getPath() + ".old");
+  }
+  return saveKey;
+#else
+  return type == Type::AtariVox ? atariVox : saveKey;
+#endif
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void SaveKey::eraseAll()
 {
   myEEPROM->eraseAll();

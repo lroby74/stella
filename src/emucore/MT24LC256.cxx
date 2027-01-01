@@ -77,10 +77,80 @@ MT24LC256::MT24LC256(const FSNode& eepromfile, const System& system,
 MT24LC256::~MT24LC256()
 {
   // Save EEPROM data to external file only when necessary
-  if(myDataChanged)
+  flush();
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+bool MT24LC256::store(const ByteBuffer& data, const FSNode& file)
+{
+  // Write a copy next to the file and then put it in its place: if the power
+  // goes half way, the old file is still there
+  try
   {
-    try { myDataFile.write(myData, FLASH_SIZE); }
-    catch(...) { cerr << "ERROR writing MT24LC256 data file\n"; }
+    FSNode copy(file.getPath() + ".new");
+    if(copy.write(data, FLASH_SIZE) == FLASH_SIZE && copy.rename(file.getPath()))
+      return true;
+  }
+  catch(...) { }
+
+  // No room for a copy, or no renaming over an existing file here
+  try { return file.write(data, FLASH_SIZE) == FLASH_SIZE; }
+  catch(...) { cerr << "ERROR writing MT24LC256 data file\n"; }
+  return false;
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void MT24LC256::joinWriter()
+{
+  if(myWriter.joinable())
+    myWriter.join();
+  if(myWriterFailed.exchange(false))
+    myDataChanged = true;
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void MT24LC256::flush()
+{
+  joinWriter();
+  if(myDataChanged)
+    myDataChanged = !store(myData, myDataFile);
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void MT24LC256::autosave()
+{
+  // Wait for a second without any write, and after that for at least five
+  // more before the next time
+  constexpr uInt64 QUIET = 1'200'000, PAUSE = 6'000'000;
+  const uInt64 now = mySystem.cycles();
+
+  if(now < myCyclesWhenDataChanged || now + PAUSE < myCyclesForNextSave)
+    myCyclesWhenDataChanged = myCyclesForNextSave = now;  // the clock restarted
+
+  if(!myWriterDone || (!myDataChanged && !myWriterFailed))
+    return;
+  joinWriter();
+  if(now < myCyclesWhenDataChanged + QUIET || now < myCyclesForNextSave)
+    return;
+
+  ByteBuffer copy = make_unique<uInt8[]>(FLASH_SIZE);
+  std::copy_n(myData.get(), FLASH_SIZE, copy.get());
+
+  myDataChanged = false;
+  myCyclesForNextSave = now + PAUSE;
+  myWriterDone = false;
+  try
+  {
+    myWriter = std::thread([this, data = std::move(copy), file = myDataFile]() {
+      if(!store(data, file))
+        myWriterFailed = true;
+      myWriterDone = true;
+    });
+  }
+  catch(...)
+  {
+    // No thread to spare: the data stay to be written by flush()
+    myDataChanged = myWriterDone = true;
   }
 }
 
@@ -230,6 +300,7 @@ void MT24LC256::jpee_data_stop()
     for (int i=3; i<jpee_pptr; i++)
     {
       myDataChanged = true;
+      myCyclesWhenDataChanged = mySystem.cycles();
       myPageHit[jpee_address / PAGE_SIZE] = true;
 
       myCallback("AtariVox/SaveKey EEPROM write");

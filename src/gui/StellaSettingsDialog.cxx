@@ -214,6 +214,10 @@ void StellaSettingsDialog::addGameOptions(WidgetArray& wid, int xpos, int& ypos)
   VarList::push_back(ctrls, "Sega Genesis", "GENESIS");
   VarList::push_back(ctrls, "Joy2B+", "JOY_2B+"); // TODO: should work, but needs testing with real hardware
   VarList::push_back(ctrls, "QuadTari", "QUADTARI");
+  // Not only to choose them: a game that has one of these would be saved as
+  // "Auto-detect" by any change made here
+  VarList::push_back(ctrls, "SaveKey", "SAVEKEY");
+  VarList::push_back(ctrls, "AtariVox", "ATARIVOX");
 
   const int pwidth = _font.getStringWidth("Sega Genesis");
   myLeftPortLabel = new StaticTextWidget(this, _font, xpos, ypos + 1, "Left port  ");

@@ -20,6 +20,9 @@
 
 class System;
 
+#include <atomic>
+#include <thread>
+
 #include "Control.hxx"
 #include "FSNode.hxx"
 #include "bspf.hxx"
@@ -78,7 +81,33 @@ class MT24LC256
     /** Returns true if the page is used by the current ROM */
     bool isPageUsed(uInt32 page) const;
 
+    /**
+      Write the data to the external file now, if the game has changed them
+      since they were last written.
+    */
+    void flush();
+
+    /**
+      Same as flush(), but in the background and only after the game has
+      stopped writing for a moment.  To be called once per frame.  The real
+      device keeps what it has been told even if the power goes a second
+      later, and some of our consoles are switched off at the wall.
+    */
+    void autosave();
+
+    /**
+      Write the contents of an EEPROM to a file: all of them, or nothing at
+      all if the power goes in the meantime.
+
+      @return  Whether the file has the data
+    */
+    static bool store(const ByteBuffer& data, const FSNode& file);
+
   private:
+    // Wait for the background writer; if it has failed the data are still
+    // to be written
+    void joinWriter();
+
     // I2C access code provided by Supercat
     void jpee_init();
     void jpee_data_start();
@@ -118,8 +147,15 @@ class MT24LC256
     // The file containing the EEPROM data
     FSNode myDataFile;
 
-    // Indicates if the EEPROM has changed since class invocation
+    // Indicates if the EEPROM has changed since it was last written to file
     bool myDataChanged{false};
+
+    // When the EEPROM was last changed, and when an autosave is allowed again
+    uInt64 myCyclesWhenDataChanged{0}, myCyclesForNextSave{0};
+
+    // The thread writing the file in the background, and how it went
+    std::thread myWriter;
+    std::atomic<bool> myWriterDone{true}, myWriterFailed{false};
 
     // Required for I2C functionality
     Int32 jpee_mdat{0}, jpee_sdat{0}, jpee_mclk{0};

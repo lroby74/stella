@@ -87,12 +87,19 @@ class SaveKey : public Controller
       Update the entire digital and analog pin state according to the
       events currently set.
     */
-    void update() override { }
+    void update() override;
 
     /**
       Returns the name of this controller.
     */
     string name() const override { return "SaveKey"; }
+
+    /**
+      The file with the EEPROM data.  SaveKey and AtariVox contain the same
+      memory, and on the RetroN 77 the same game can be played with one or the
+      other, so there is a single file for both.
+    */
+    static FSNode eepromFile(const FSNode& nvramDir, Type type);
 
     /**
       Notification method invoked by the system after its reset method has
@@ -105,6 +112,11 @@ class SaveKey : public Controller
       Force the EEPROM object to cleanup
     */
     void close() override;
+
+    /**
+      Write the EEPROM to its file if the game has changed it.
+    */
+    void flush() override;
 
     /** Erase entire EEPROM to known state ($FF) */
     void eraseAll();

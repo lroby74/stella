@@ -114,6 +114,7 @@ void AtariVox::update()
 {
   if(myJoystick)
     myJoystick->update();
+  SaveKey::update();
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

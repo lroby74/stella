@@ -215,6 +215,13 @@ class Controller : public Serializable
     virtual void close() { }
 
     /**
+      Write to permanent storage whatever the game has saved in this
+      controller and is not there yet.  Called when the game is left for a
+      menu, and before the controllers are replaced.
+    */
+    virtual void flush() { }
+
+    /**
       Determines how this controller will treat values received from the
       X/Y axis and left/right buttons of the mouse.  Since not all controllers
       use the mouse the same way (or at all), it's up to the specific class to

@@ -78,6 +78,11 @@ class QuadTari : public Controller
     void update() override;
 
     /**
+      Let the attached controllers write what the game has saved in them.
+    */
+    void flush() override;
+
+    /**
       Returns the name of this controller.
     */
     string name() const override;

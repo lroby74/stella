@@ -909,6 +909,12 @@ void Console::createAudioQueue()
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void Console::setControllers(string_view romMd5)
 {
+  // The new controllers read the same files the old ones write
+  if(myLeftControl)
+    myLeftControl->flush();
+  if(myRightControl)
+    myRightControl->flush();
+
   // Check for CompuMate scheme; it is special in that a handler creates both
   // controllers for us, and associates them with the bankswitching class
   if(myCart->detectedType() == "CM")
@@ -931,196 +937,34 @@ void Console::setControllers(string_view romMd5)
   }
   else
   {
-    // Setup the controllers based on properties
+    // Setup the controllers based on properties.  What is decided here stays in
+    // a copy: the properties of the game belong to the user (and to the
+    // built-in list), and are saved
+    myControllerProps = myProperties;
+  #if defined(RETRON77)
+    forgetAutomaticSlots(myControllerProps);
+  #endif
+
     Controller::Type leftType =
-        Controller::getType(myProperties.get(PropType::Controller_Left));
+        Controller::getType(myControllerProps.get(PropType::Controller_Left));
     Controller::Type rightType =
-        Controller::getType(myProperties.get(PropType::Controller_Right));
+        Controller::getType(myControllerProps.get(PropType::Controller_Right));
     size_t size = 0;
     const ByteBuffer& image = myCart->getImage(size);
     const bool swappedPorts =
-        myProperties.get(PropType::Console_SwapPorts) == "YES";
+        myControllerProps.get(PropType::Console_SwapPorts) == "YES";
 
     // Try to detect controllers
     if(image != nullptr && size != 0)
     {
-      Logger::debug(myProperties.get(PropType::Cart_Name) + ":");
+      Logger::debug(myControllerProps.get(PropType::Cart_Name) + ":");
       leftType = ControllerDetector::detectType(image, size, leftType,
           !swappedPorts ? Controller::Jack::Left : Controller::Jack::Right, myOSystem.settings());
       rightType = ControllerDetector::detectType(image, size, rightType,
           !swappedPorts ? Controller::Jack::Right : Controller::Jack::Left, myOSystem.settings());
-
-      // MODIFICA LOCALE (non e' Stella ufficiale).
-      //
-      // Un QuadTari senza sotto-controller indicati diventa "due joystick",
-      // e la SaveKey sparisce. Se il gioco contiene anche il codice della
-      // SaveKey, la coppia giusta e' joystick (secondo giocatore) + SaveKey.
-      // Se l'utente li ha gia' scelti a mano, non si tocca niente.
-      const Controller::Jack rightJack =
-          !swappedPorts ? Controller::Jack::Right : Controller::Jack::Left;
-
-      if(rightType == Controller::Type::QuadTari &&
-         myProperties.get(PropType::Controller_Right1).empty() &&
-         myProperties.get(PropType::Controller_Right2).empty() &&
-         ControllerDetector::hasSaveKeyCode(image, size, rightJack))
-      {
-        myProperties.set(PropType::Controller_Right1, "JOYSTICK");
-        myProperties.set(PropType::Controller_Right2, "SAVEKEY");
-        Logger::debug("QuadTari con SaveKey: joystick + SaveKey sulla porta destra");
-      }
     }
 
-#if defined(RETRON77)
-    const bool atariVoxEmuEnabled =
-        ControllerDetector::atariVoxEmuEnabled(myProperties);
-    if(!atariVoxEmuEnabled)
-    {
-      if(leftType == Controller::Type::AtariVox)
-        leftType = Controller::Type::SaveKey;
-      if(rightType == Controller::Type::AtariVox)
-        rightType = Controller::Type::SaveKey;
-    }
-    // No real AtariVox can be plugged into a RetroN 77: emulate it on the
-    // right port (where Champ Games look for it) whenever that port would
-    // be a joystick or SaveKey. Nothing is lost: AtariVox contains the
-    // same EEPROM and keeps a joystick underneath for directions/fire.
-    // Paddles/driving/keyboard are untouched. (Arena branch.)
-    //
-    // QuadTari on the right needs care: the Champ Games QuadTari
-    // signature in ControllerDetector matches BOTH ports, so a game
-    // with QuadTari on the left and AtariVox/SaveKey on the right is
-    // detected as QuadTari on the right too, with joystick+SaveKey
-    // sub-controllers (set above, or saved from a previous run).
-    // No AtariVox object is then created and speech bytes go nowhere
-    // (Wizard of Wor Arcade on hardware, 18/12/2026). That exact
-    // sub-controller pair is precisely what an AtariVox provides --
-    // joystick underneath plus the same EEPROM -- plus speech, so
-    // convert it to a direct AtariVox. A genuine QuadTari with two
-    // joysticks (or paddles etc.) is left alone.
-    // 2P + voice automatic configuration, proven on hardware
-    // 18/12/2026 (Wizard of Wor Arcade): Left auto-detect (QuadTari),
-    // Right QuadTari, P1/P2 = Joystick, P3/P4 = SaveKey speaks and
-    // plays two players together -- but set by hand it did not
-    // persist across exit/re-entry (back to 1 player). Reapply it
-    // automatically on every entry for QuadTari+SaveKey games, so
-    // persistence no longer depends on saved properties. Only
-    // joystick/SaveKey/auto slots are touched; an explicit paddles/
-    // keyboard/etc. choice by the user is left alone.
-    //
-    // Build 5 correction (hardware 18/12/2026): the right port must
-    // stay a multiplexed QuadTari, P2 = Joystick / P4 = AtariVox.
-    // Converting it to a direct AtariVox (builds 3/4) loses player 2:
-    // pin 2 is READY, not joystick-down, and pin 3 is EEPROM once in
-    // use, so the joystick underneath cannot serve as P2; forcing
-    // QuadTari by hand was also overridden by the conversion, so P2
-    // could not be recovered at all. With the multiplex the game
-    // reads P1/P2 joysticks in the first phase and P3/P4 (SaveKey /
-    // AtariVox EEPROM+READY+speech) in the second, exactly like the
-    // manual configuration that worked. AtariVox in the P4 slot
-    // contains the same EEPROM as SaveKey, plus speech.
-    if(atariVoxEmuEnabled && !swappedPorts && leftType == Controller::Type::QuadTari &&
-       image != nullptr && size != 0 &&
-       ControllerDetector::hasSaveKeyCode(
-           image, size, Controller::Jack::Right))
-    {
-      const auto joyOrSaveKey = [](const string& v) {
-        // Manual AtariVox in a QuadTari slot must speak like
-        // SaveKey does (hardware 18/12/2026): as a multiplexed
-        // sub-controller it never sees the speech bytes, so treat
-        // it like SaveKey here and let the conversion below make
-        // it a direct AtariVox on the right port.
-        return v.empty() || v == "AUTO" || v == "JOYSTICK" ||
-               v == "SAVEKEY" || v == "ATARIVOX";
-      };
-      if(joyOrSaveKey(myProperties.get(PropType::Controller_Left1)) &&
-         joyOrSaveKey(myProperties.get(PropType::Controller_Left2)) &&
-         joyOrSaveKey(myProperties.get(PropType::Controller_Right1)) &&
-         joyOrSaveKey(myProperties.get(PropType::Controller_Right2)) &&
-         (rightType == Controller::Type::QuadTari ||
-          rightType == Controller::Type::Joystick ||
-          rightType == Controller::Type::SaveKey))
-      {
-        myProperties.set(PropType::Controller_Left1, "JOYSTICK");   // P1
-        myProperties.set(PropType::Controller_Left2, "SAVEKEY");    // P3
-        myProperties.set(PropType::Controller_Right1, "JOYSTICK");  // P2
-        myProperties.set(PropType::Controller_Right2, "ATARIVOX");  // P4
-        rightType = Controller::Type::QuadTari;
-        Logger::debug("QuadTari+AtariVox 2P automatico: P1/P2 joystick, "
-                      "P3 SaveKey, P4 AtariVox");
-      }
-    }
-    // Manual forcing must work too: with QuadTari on the left, a
-    // right QuadTari joystick+SaveKey/AtariVox pair (either order)
-    // is normalised to P2 = Joystick / P4 = AtariVox and kept
-    // multiplexed, never converted to a direct AtariVox (that is
-    // what killed P2 in build 4, even when forced by hand).
-    if(atariVoxEmuEnabled && !swappedPorts && leftType == Controller::Type::QuadTari &&
-       rightType == Controller::Type::QuadTari)
-    {
-      const string r1 = myProperties.get(PropType::Controller_Right1);
-      const string r2 = myProperties.get(PropType::Controller_Right2);
-      const bool joyFirst = r1 == "JOYSTICK" &&
-          (r2 == "SAVEKEY" || r2 == "ATARIVOX");
-      const bool voxFirst = (r1 == "SAVEKEY" || r1 == "ATARIVOX") &&
-          r2 == "JOYSTICK";
-      if(joyFirst || voxFirst)
-      {
-        myProperties.set(PropType::Controller_Right1, "JOYSTICK");
-        myProperties.set(PropType::Controller_Right2, "ATARIVOX");
-      }
-    }
-    const string right1 = myProperties.get(PropType::Controller_Right1);
-    const string right2 = myProperties.get(PropType::Controller_Right2);
-    // Saved properties from previous runs can also leave the right
-    // QuadTari as joystick+joystick (its default pair) or with no
-    // sub-controllers recorded; on hardware (18/12/2026) automatic
-    // mode then did not speak while manual JOY+AtariVox did. If the
-    // ROM contains SaveKey code for the right port, that port is
-    // where the game looks for SaveKey/AtariVox -- a genuine right
-    // QuadTari second joystick cannot coexist with it on real
-    // hardware -- so convert those pairs too. Paddles/keyboard/etc.
-    // sub-controllers are still left alone.
-    // Direct conversion only when the left port is not QuadTari:
-    // those games do not multiplex, so the AtariVox must be direct
-    // on the right to be detected and speak. With QuadTari on the
-    // left the multiplexed P2/P4 arrangement above is kept.
-    const bool quadTariJoySaveKey =
-        leftType != Controller::Type::QuadTari &&
-        rightType == Controller::Type::QuadTari &&
-        (((right1 == "JOYSTICK" &&
-           (right2 == "SAVEKEY" || right2 == "ATARIVOX")) ||
-          ((right1 == "SAVEKEY" || right1 == "ATARIVOX") &&
-           right2 == "JOYSTICK")) ||
-         (image != nullptr && size != 0 &&
-          ControllerDetector::hasSaveKeyCode(
-              image, size, Controller::Jack::Right) &&
-          ((right1 == "JOYSTICK" && right2 == "JOYSTICK") ||
-           (right1.empty() && right2.empty()))));
-    // Build 8: a plain right joystick is converted only when the ROM
-    // actually contains SaveKey code for the right port. Converting
-    // every right joystick (builds 2-7) put a SpeakJet chip in games
-    // that never speak -- Draconian/DK Arcade (Gopher2600: stick/
-    // stick, no SaveKey code) paid the render cost for nothing and
-    // ran clearly worse than the pre-AtariVox build on hardware
-    // (18/12/2026). Those games now keep a real joystick, exactly
-    // like the original build. SaveKey on the right still converts
-    // (same EEPROM, plus speech), and forcing AtariVox by hand in
-    // the controller menu is untouched: rightType is already
-    // AtariVox then and never reaches this conversion.
-    const bool joyWithSaveKeyCode =
-        rightType == Controller::Type::Joystick &&
-        image != nullptr && size != 0 &&
-        ControllerDetector::hasSaveKeyCode(
-            image, size, Controller::Jack::Right);
-    if(atariVoxEmuEnabled && !swappedPorts &&
-       (joyWithSaveKeyCode ||
-        rightType == Controller::Type::SaveKey ||
-        quadTariJoySaveKey))
-    {
-      Logger::debug("AtariVox emulato sulla porta destra");
-      rightType = Controller::Type::AtariVox;
-    }
-#endif
+    resolveMemory(leftType, rightType, image, size, swappedPorts);
 
     unique_ptr<Controller>
       leftC = getControllerPort(leftType, Controller::Jack::Left, romMd5),
@@ -1147,6 +991,174 @@ void Console::setControllers(string_view romMd5)
 
   myOSystem.eventHandler().setMouseControllerMode(myOSystem.settings().getString("usemouse"));
 }
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void Console::resolveMemory(Controller::Type& left, Controller::Type& right,
+                            const ByteBuffer& image, size_t size,
+                            bool swappedPorts)
+{
+  using Type = Controller::Type;
+
+  const auto slot = [this](PropType p) {
+    return Controller::getType(myControllerProps.get(p));
+  };
+  const auto plug = [this](PropType p, Type type) {
+    myControllerProps.set(p, Controller::getPropName(type));
+  };
+  const auto isMemory = [](Type type) {
+    return type == Type::SaveKey || type == Type::AtariVox;
+  };
+
+  // SaveKey and AtariVox are the same memory; the second one also speaks.
+  // No real AtariVox fits a RetroN 77, so the emulated one is plugged in only
+  // where it is wanted, and everywhere else it is a SaveKey: a speech chip
+  // costs CPU time in every game that has it.
+#if defined(RETRON77)
+  const bool voice = ControllerDetector::atariVoxEmuEnabled(myControllerProps);
+  const bool forced = myControllerProps.get(PropType::Controller_AtariVoxEmu) == "YES";
+#else
+  constexpr bool voice = false, forced = false;
+#endif
+  const Type memory = voice ? Type::AtariVox : Type::SaveKey;
+
+#if defined(RETRON77)
+  if(isMemory(left) && !voice)  left = Type::SaveKey;
+  if(isMemory(right))           right = memory;
+  for(const auto p: {PropType::Controller_Left1, PropType::Controller_Left2})
+    if(isMemory(slot(p)) && !voice)
+      plug(p, Type::SaveKey);
+  for(const auto p: {PropType::Controller_Right1, PropType::Controller_Right2})
+    if(isMemory(slot(p)))
+      plug(p, memory);
+#endif
+
+  // The games look for the memory on the right port only
+  if(swappedPorts || image == nullptr || size == 0)
+    return;
+
+  const bool saveKeyCode =
+      ControllerDetector::hasSaveKeyCode(image, size, Controller::Jack::Right);
+
+  if(right == Type::QuadTari)
+  {
+    // Two controllers on the right port, and one of them is the memory. Left
+    // to itself a QuadTari detects the same controller for both its sockets:
+    // that would be two memories and no second player.
+    Type first  = slot(PropType::Controller_Right1),
+         second = slot(PropType::Controller_Right2);
+
+    if(saveKeyCode || forced)
+    {
+      // The second player plays with what the first one has
+      if(first == Type::Unknown)
+      {
+        first = ControllerDetector::detectType(image, size, Type::Unknown,
+            Controller::Jack::Left, myOSystem.settings(), true);
+        if(isMemory(first) || first == Type::QuadTari)
+          first = Type::Joystick;
+      }
+      if(isMemory(first))
+      {
+        // Chosen by the user; one is enough
+        if(second == Type::Unknown)
+          second = Type::Joystick;
+      }
+      // A joystick in the other socket is the default pair of a QuadTari, and
+      // on the real machine it cannot be there together with the memory
+      else if(second == Type::Unknown || (voice && second == Type::Joystick))
+        second = memory;
+      plug(PropType::Controller_Right1, first);
+      plug(PropType::Controller_Right2, second);
+    }
+
+    // Without a QuadTari on the left the game does not switch between the
+    // sockets, and talks to the memory directly
+    if(voice && left != Type::QuadTari &&
+       ((first == Type::Joystick && isMemory(second)) ||
+        (isMemory(first) && second == Type::Joystick)))
+      right = Type::AtariVox;
+  }
+  else if(voice && right == Type::Joystick && (saveKeyCode || forced))
+  {
+    if(left == Type::QuadTari)
+    {
+      // Plugged in directly it would take two of the directions away from the
+      // second player
+      right = Type::QuadTari;
+      plug(PropType::Controller_Right1, Type::Joystick);
+      plug(PropType::Controller_Right2, Type::AtariVox);
+    }
+    else
+      right = Type::AtariVox;
+  }
+}
+
+#if defined(RETRON77)
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void Console::forgetAutomaticSlots(Properties& properties)
+{
+  // The first version of the AtariVox button saved these four, chosen by the
+  // program, as if they were a choice of the user
+  constexpr std::array<std::pair<PropType, const char*>, 4> SLOTS = {{
+    {PropType::Controller_Left1, "JOYSTICK"}, {PropType::Controller_Left2, "SAVEKEY"},
+    {PropType::Controller_Right1, "JOYSTICK"}, {PropType::Controller_Right2, "ATARIVOX"}
+  }};
+
+  for(const auto& [type, name]: SLOTS)
+    if(properties.get(type) != name)
+      return;
+  for(const auto& [type, name]: SLOTS)
+    properties.reset(type);
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+bool Console::hasAtariVox() const
+{
+  const auto speaks = [](const Controller& controller) {
+    if(controller.type() == Controller::Type::QuadTari)
+    {
+      const auto& quadTari = static_cast<const QuadTari&>(controller);
+      return quadTari.firstController().type() == Controller::Type::AtariVox ||
+             quadTari.secondController().type() == Controller::Type::AtariVox;
+    }
+    return controller.type() == Controller::Type::AtariVox;
+  };
+  return speaks(leftController()) || speaks(rightController());
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void Console::cycleAtariVox()
+{
+  const string& mode = myProperties.get(PropType::Controller_AtariVoxEmu);
+  const string next = mode == "YES" ? "NO" : mode == "NO" ? "AUTO" : "YES";
+
+  // Only this choice is saved, on top of what was saved for the game before
+  const string md5 = myProperties.get(PropType::Cart_MD5);
+  Properties saved;
+  myOSystem.propSet().getMD5(md5, saved);
+  forgetAutomaticSlots(saved);
+  saved.set(PropType::Cart_MD5, md5);
+  saved.set(PropType::Controller_AtariVoxEmu, next);
+  myOSystem.propSet().insert(saved);
+  myOSystem.saveConfig();
+
+  forgetAutomaticSlots(myProperties);
+  myProperties.set(PropType::Controller_AtariVoxEmu, next);
+  setControllers(md5);
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+string Console::atariVoxLabel() const
+{
+  const string& mode = myProperties.get(PropType::Controller_AtariVoxEmu);
+
+  if(mode == "YES")
+    return hasAtariVox() ? "AtariVox: Enabled" : "AtariVox: Enabled (no port)";
+  if(mode == "NO")
+    return "AtariVox: Disabled";
+  return hasAtariVox() ? "AtariVox: Auto (on)" : "AtariVox: Auto (off)";
+}
+#endif
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 void Console::changeLeftController(int direction)
@@ -1190,11 +1202,6 @@ unique_ptr<Controller> Console::getControllerPort(
 {
   unique_ptr<Controller> controller;
 
-#if defined(RETRON77)
-  if(type == Controller::Type::AtariVox &&
-     !ControllerDetector::atariVoxEmuEnabled(myProperties))
-    type = Controller::Type::SaveKey;
-#endif
   if(type != Controller::Type::QuadTari)
   {
     myOSystem.eventHandler().defineKeyControllerMappings(type, port, myProperties);
@@ -1250,18 +1257,7 @@ unique_ptr<Controller> Console::getControllerPort(
 
     case Controller::Type::AtariVox:
     {
-      FSNode nvramfile = myOSystem.nvramDir();
-      nvramfile /= "atarivox_eeprom.dat";
-#if defined(RETRON77)
-      // Existing saves live in savekey_eeprom.dat (detector marked these
-      // ROMs SaveKey): keep using it so high scores do not vanish.
-      {
-        FSNode savekeyfile = myOSystem.nvramDir();
-        savekeyfile /= "savekey_eeprom.dat";
-        if(savekeyfile.exists() && !nvramfile.exists())
-          nvramfile = savekeyfile;
-      }
-#endif
+      const FSNode nvramfile = SaveKey::eepromFile(myOSystem.nvramDir(), type);
       const Controller::onMessageCallback callback = [&os = myOSystem]
       (string_view msg)
         {
@@ -1275,8 +1271,7 @@ unique_ptr<Controller> Console::getControllerPort(
     }
     case Controller::Type::SaveKey:
     {
-      FSNode nvramfile = myOSystem.nvramDir();
-      nvramfile /= "savekey_eeprom.dat";
+      const FSNode nvramfile = SaveKey::eepromFile(myOSystem.nvramDir(), type);
       const Controller::onMessageCallback callback = [&os = myOSystem]
       (string_view msg)
         {
@@ -1315,7 +1310,7 @@ unique_ptr<Controller> Console::getControllerPort(
 
     case Controller::Type::QuadTari:
     {
-      unique_ptr<QuadTari> quadTari = make_unique<QuadTari>(port, myOSystem, *mySystem, myProperties, *myCart);
+      unique_ptr<QuadTari> quadTari = make_unique<QuadTari>(port, myOSystem, *mySystem, myControllerProps, *myCart);
 
       myOSystem.eventHandler().defineKeyControllerMappings(type, port, myProperties,
         quadTari->firstController().type(), quadTari->secondController().type());
@@ -1652,4 +1647,12 @@ void Console::attachDebugger(Debugger& dbg)
 void Console::stateChanged(EventHandlerState state)
 {
   // only the CompuMate used to care about state changes
+
+  // Leaving the game, even for a menu, is a good time to write what it has
+  // saved: there may be no other, since the console has a power switch
+  if(state != EventHandlerState::EMULATION)
+  {
+    myLeftControl->flush();
+    myRightControl->flush();
+  }
 }

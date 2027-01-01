@@ -84,12 +84,6 @@ QuadTari::QuadTari(Jack jack, const OSystem& osystem, const System& system,
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 unique_ptr<Controller> QuadTari::addController(Controller::Type type, bool second)
 {
-#if defined(RETRON77)
-  if(type == Controller::Type::AtariVox &&
-     !ControllerDetector::atariVoxEmuEnabled(myProperties))
-    type = Controller::Type::SaveKey;
-#endif
-  FSNode nvramfile = myOSystem.nvramDir();
   const Controller::onMessageCallback callback = [&os = myOSystem]
     (string_view msg) {
       const bool devSettings = os.settings().getBool("dev.settings");
@@ -111,29 +105,17 @@ unique_ptr<Controller> QuadTari::addController(Controller::Type type, bool secon
       return make_unique<Driving>(myJack, myEvent, mySystem, second);
 
     case Controller::Type::AtariVox:
-    {
-      nvramfile /= "atarivox_eeprom.dat";
-#if defined(RETRON77)
-      // Same EEPROM reuse as the direct AtariVox path: existing
-      // SaveKey high scores must not vanish when the AtariVox sits
-      // in a QuadTari slot (P4).
-      {
-        FSNode savekeyfile = myOSystem.nvramDir();
-        savekeyfile /= "savekey_eeprom.dat";
-        if(savekeyfile.exists() && !nvramfile.exists())
-          nvramfile = savekeyfile;
-      }
-#endif
+      // No joystick underneath: the other slot has it, and its buttons would
+      // show up here too
       return make_unique<AtariVox>(myJack, myEvent, mySystem,
                                    myOSystem.settings().getString("avoxport"),
-                                   nvramfile, callback); // no alternative mapping here
-    }
+                                   SaveKey::eepromFile(myOSystem.nvramDir(), type),
+                                   callback, false); // no alternative mapping here
+
     case Controller::Type::SaveKey:
-    {
-      nvramfile /= "savekey_eeprom.dat";
       return make_unique<SaveKey>(myJack, myEvent, mySystem,
-                                  nvramfile, callback); // no alternative mapping here
-    }
+                                  SaveKey::eepromFile(myOSystem.nvramDir(), type),
+                                  callback); // no alternative mapping here
     default:
       // fall back to good old Joystick
       return make_unique<Joystick>(myJack, myEvent, mySystem, second);
@@ -192,6 +174,13 @@ void QuadTari::update()
 {
   myFirstController->update();
   mySecondController->update();
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+void QuadTari::flush()
+{
+  myFirstController->flush();
+  mySecondController->flush();
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -

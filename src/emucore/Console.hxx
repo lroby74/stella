@@ -97,6 +97,25 @@ class Console : public Serializable, public ConsoleIO
     void changeLeftController(int direction = +1);
     void changeRightController(int direction = +1);
 
+  #if defined(RETRON77)
+    /**
+      Answers whether an emulated AtariVox is plugged in, on either port or in
+      a QuadTari.
+    */
+    bool hasAtariVox() const;
+
+    /**
+      Change the AtariVox setting of this game (Auto, Enabled, Disabled), plug
+      the controllers accordingly and save the choice.
+    */
+    void cycleAtariVox();
+
+    /**
+      The setting above, in words, with what it means for this game.
+    */
+    string atariVoxLabel() const;
+  #endif
+
     /**
       Get the TIA for this console
 
@@ -432,6 +451,28 @@ class Console : public Serializable, public ConsoleIO
                                              Controller::Jack port,
                                              string_view romMd5);
 
+    /**
+      Decide where the memory of the game (SaveKey or AtariVox) is plugged in,
+      when the user has not said it, and make room for the second player.
+
+      @param left          The controller detected on the left port
+      @param right         The controller detected on the right port
+      @param image         The ROM image
+      @param size          The size of the ROM image
+      @param swappedPorts  Whether the ports are swapped
+    */
+    void resolveMemory(Controller::Type& left, Controller::Type& right,
+                       const ByteBuffer& image, size_t size,
+                       bool swappedPorts);
+
+  #if defined(RETRON77)
+    /**
+      Forget the QuadTari controllers that the program itself had chosen and
+      saved, in the first version with the AtariVox button.
+    */
+    static void forgetAutomaticSlots(Properties& properties);
+  #endif
+
     void toggleTIABit(TIABit bit, string_view bitname,
                       bool show = true, bool toggle = true) const;
     void toggleTIACollision(TIABit bit, string_view bitname,
@@ -449,6 +490,10 @@ class Console : public Serializable, public ConsoleIO
 
     // Properties for the game
     Properties myProperties;
+
+    // The same, with the controllers actually plugged in where the game leaves
+    // the choice to us; the QuadTari keeps a reference to these
+    Properties myControllerProps;
 
     // Pointer to the 6502 based system being emulated
     unique_ptr<System> mySystem;
