@@ -8,6 +8,8 @@
 
 #include "OverclockDialog.hxx"
 
+static constexpr const char* MAY_NOT_START = "The card may not start: press OK to fix it";
+
 #include "OSystem.hxx"
 #include "Settings.hxx"
 #include "FrameBuffer.hxx"
@@ -195,7 +197,8 @@ void OverclockDialog::loadConfig()
     myGpuPopup->setEnabled(false);
 
   myShownDram = myDramPopup->getSelectedTag().toInt();
-  myDramNote->setLabel("DRAM changes after reboot");
+  myDramNote->setLabel(R77Hardware::bootBroken() ? MAY_NOT_START
+                                                 : "DRAM changes after reboot");
   updateStatus();
 }
 
@@ -317,10 +320,13 @@ void OverclockDialog::handleCommand(CommandSender* sender, int cmd,
   switch(cmd)
   {
     case GuiObject::kOKCmd:
-      if(!save())
-        break;                              // resta aperta: il motivo e' a video
-      if(myDramPopup->getSelectedTag().toInt() != myShownDram)
-        applyDramChoice();                  // solo se e' stata davvero cambiata
+      // Se non si salva resta aperta, col motivo a video. Ma una scheda che non
+      // parte viene prima: li' si scrive fuori dal filesystem, e puo' riuscire
+      if(!save() && !R77Hardware::bootBroken())
+        break;
+      // solo se e' stata davvero cambiata, o se la scheda e' rimasta a meta'
+      if(myDramPopup->getSelectedTag().toInt() != myShownDram || R77Hardware::bootBroken())
+        applyDramChoice();
       else
         close();
       break;
@@ -354,7 +360,8 @@ void OverclockDialog::handleCommand(CommandSender* sender, int cmd,
       // Annullata vuol dire annullata: la voce torna quella di prima, e il
       // prossimo OK non la ripropone
       myDramPopup->setSelected(std::to_string(myShownDram));
-      myDramNote->setLabel("DRAM not changed");
+      myDramNote->setLabel(R77Hardware::bootBroken() ? MAY_NOT_START
+                                                     : "DRAM not changed");
       break;
 
     default:

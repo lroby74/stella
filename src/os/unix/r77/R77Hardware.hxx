@@ -43,6 +43,7 @@ namespace R77Hardware {
 
   static constexpr int GPU_BOOT_MHZ = 252;     // come parte il driver
   static constexpr int GPU_IDLE_MHZ = 168;     // gradino piu' basso del menu
+  static constexpr int GPU_MAX_MHZ  = 576;     // e il piu' alto
   static constexpr int DRAM_STD_MHZ = 624;     // quella dell'immagine liscia
 
   // Secondo pulsante di fuoco: le linee potenziometro della porta lette come
@@ -90,7 +91,8 @@ namespace R77Hardware {
   /** Mette la frequenza da gioco o quella da menu, secondo cosa c'e' scritto
       nelle impostazioni. Chiamata a ogni cambio di stato dell'emulatore, per
       questo tiene in caldo le impostazioni invece di rileggere il file ogni
-      volta; save() rimette a zero quella copia. */
+      volta; save() rimette a zero quella copia. Prima del primo gioco non
+      supera le frequenze dell'accensione. */
   void applyClocksForPlaying(bool playing);
   bool applyGpu(int mhz);
   bool applySecondButton(int mode);
@@ -112,6 +114,11 @@ namespace R77Hardware {
       caso di errore torna false e riempie 'error' con il motivo (corto: va
       in una riga della finestra). */
   bool applyDram(int mhz, std::string& error);
+
+  // Una scrittura della DRAM si e' fermata a meta' e non si e' potuto rimettere
+  // l'avvio di prima: la scheda puo' non partire, finche' non se ne scrive uno
+  // buono.
+  bool bootBroken();
 
   /** Percorso del blob per un dato clock, vuoto se non c'e' sulla scheda. */
   std::string dramBlobPath(int mhz);

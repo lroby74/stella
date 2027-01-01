@@ -11,8 +11,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <cctype>
+#include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <vector>
 
@@ -52,14 +55,30 @@ std::string trim(const std::string& s)
   return s.substr(first, last - first + 1);
 }
 
-// Il valore di una riga del file: senza le virgolette, che per lo script di
-// avvio non contano.
+// Il valore di una riga del file, come lo legge lo script di avvio: quello che
+// sta fra le virgolette, oppure tutto fino a un eventuale commento.
 std::string valueOf(const std::string& s)
 {
-  std::string v = trim(s);
-  if(v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front())
-    v = trim(v.substr(1, v.size() - 2));
+  const std::string v = trim(s);
+
+  if(!v.empty() && (v.front() == '"' || v.front() == '\''))
+  {
+    const auto end = v.find(v.front(), 1);
+    if(end != std::string::npos)
+      return v.substr(1, end - 1);
+  }
+  for(size_t i = 1; i < v.size(); ++i)
+    if(v[i] == '#' && (v[i - 1] == ' ' || v[i - 1] == '\t'))
+      return trim(v.substr(0, i));
   return v;
+}
+
+// Al massimo sette cifre, come nello script di avvio: di piu' non serve, e un
+// numero che non sta in un int non arriva a chi lo usa.
+bool isNumber(const std::string& s)
+{
+  return !s.empty() && s.size() <= 7 &&
+         s.find_first_not_of("0123456789") == std::string::npos;
 }
 
 // Scrive un file intero, fino alla scheda. L'errore di una scheda piena arriva
@@ -152,6 +171,13 @@ bool writeSysfs(const std::string& path, const std::string& value)
 R77Hardware::Config cached;
 bool cacheValid = false;
 
+// La scheda com'e' rimasta dopo l'ultima scrittura della DRAM in questa
+// accensione: la frequenza che c'e' davvero, anche se il file delle
+// impostazioni non si e' potuto scrivere (zero: quella del file), e se l'avvio
+// e' rimasto a meta'.
+int  writtenDram = 0;
+bool bootIsBroken = false;
+
 int readInt(const std::string& path)
 {
   std::ifstream in(path);
@@ -180,28 +206,42 @@ R77Hardware::Config R77Hardware::load()
     const std::string key = trim(line.substr(0, eq));
     const std::string val = valueOf(line.substr(eq + 1));
 
-    // Vuota vale come assente, qui come nello script di avvio
-    if(key == "CPU_FREQ")       { config.cpuKHz  = std::atoi(val.c_str()); haveCpu = config.cpuKHz > 0; }
-    else if(key == "CPU_IDLE")  { config.cpuIdleKHz = std::atoi(val.c_str()); }
-    else if(key == "GPU_FREQ")  { config.gpuMHz  = std::atoi(val.c_str()); }
-    else if(key == "DRAM_CLK")  { config.dramMHz = std::atoi(val.c_str()); }
-    else if(key == "SECOND_BUTTON") { config.secondButton = std::atoi(val.c_str()); }
-    else if(key == "DONT_OVERCLOCK") { dontOverclock = !val.empty(); }
+    if(key == "DONT_OVERCLOCK")
+    {
+      dontOverclock = !val.empty() && val != "0";
+      continue;
+    }
+
+    // Una riga vuota, con dentro altro ("912 MHz", "veloce") o fuori misura (uno
+    // zero di troppo: il kernel salirebbe al massimo) vale come assente, e resta
+    // il valore di prima. Lo script di avvio fa lo stesso.
+    if(!isNumber(val)) continue;
+    const int number = std::atoi(val.c_str());
+    const auto set = [number](int& value, int low, int high) {
+      const bool good = number >= low && number <= high;
+      if(good) value = number;
+      return good;
+    };
+
+    if(key == "CPU_FREQ")
+      haveCpu = set(config.cpuKHz, CPU_IDLE_KHZ, CPU_OC_KHZ) || haveCpu;
+    else if(key == "CPU_IDLE")
+    {
+      // Zero e' una scelta valida: vuol dire "nei menu tieni la stessa del gioco"
+      if(!set(config.cpuIdleKHz, CPU_IDLE_KHZ, CPU_OC_KHZ))
+        set(config.cpuIdleKHz, CPU_IDLE_OFF, CPU_IDLE_OFF);
+    }
+    else if(key == "GPU_FREQ")      set(config.gpuMHz, GPU_IDLE_MHZ, GPU_MAX_MHZ);
+    else if(key == "DRAM_CLK")      set(config.dramMHz, 1, 999);
+    else if(key == "SECOND_BUTTON") set(config.secondButton, SECOND_BUTTON_OFF, 3);
   }
 
   // Chi ha gia' DONT_OVERCLOCK=1 sulla scheda deve ritrovarsi "OC spento".
   if(!haveCpu && dontOverclock)
     config.cpuKHz = CPU_STD_KHZ;
 
-  if(config.cpuKHz  <= 0) config.cpuKHz  = CPU_DEFAULT_KHZ;
-  // Zero e' una scelta valida: vuol dire "nei menu tieni la stessa del gioco".
-  // Un valore assurdo invece si riporta al pavimento.
-  if(config.cpuIdleKHz < 0 || (config.cpuIdleKHz > 0 && config.cpuIdleKHz < CPU_IDLE_KHZ))
-    config.cpuIdleKHz = CPU_IDLE_KHZ;
-  if(config.gpuMHz  <= 0) config.gpuMHz  = GPU_BOOT_MHZ;
-  if(config.dramMHz <= 0) config.dramMHz = DRAM_STD_MHZ;
-  if(config.secondButton < 0 || config.secondButton > 3)
-    config.secondButton = SECOND_BUTTON_OFF;
+  if(writtenDram > 0)
+    config.dramMHz = writtenDram;
 
   return config;
 }
@@ -217,16 +257,15 @@ bool R77Hardware::save(const Config& config)
     std::string line;
     while(std::getline(in, line))
     {
-      const std::string t = trim(line);
-      if(t.compare(0, 9,  "CPU_FREQ=") == 0) continue;
-      // riga di una versione intermedia mai consegnata: si toglie e basta
-      if(t.compare(0, 9,  "CPU_AUTO=") == 0) continue;
-      if(t.compare(0, 9,  "CPU_IDLE=") == 0) continue;
-      if(t.compare(0, 9,  "GPU_FREQ=") == 0) continue;
-      if(t.compare(0, 9,  "DRAM_CLK=") == 0) continue;
-      if(t.compare(0, 14, "SECOND_BUTTON=") == 0) continue;
-      // DONT_OVERCLOCK verrebbe interpretato due volte: ora comanda CPU_FREQ
-      if(t.compare(0, 15, "DONT_OVERCLOCK=") == 0) continue;
+      // Le nostre si riscrivono qui sotto, anche quelle battute a mano con gli
+      // spazi attorno all'uguale. CPU_AUTO e' di una versione intermedia mai
+      // consegnata; DONT_OVERCLOCK non serve piu': ora comanda CPU_FREQ.
+      const auto eq = line.find('=');
+      const std::string key = eq == std::string::npos ? "" : trim(line.substr(0, eq));
+      if(key == "CPU_FREQ" || key == "CPU_AUTO" || key == "CPU_IDLE" ||
+         key == "GPU_FREQ" || key == "DRAM_CLK" || key == "SECOND_BUTTON" ||
+         key == "DONT_OVERCLOCK")
+        continue;
       keep.push_back(line);
     }
   }
@@ -275,8 +314,8 @@ int R77Hardware::benchFrames()
     for(auto& c: key) c = static_cast<char>(std::toupper(c));
     if(key != "BENCH") continue;
 
-    const int frames = std::atoi(trim(line.substr(eq + 1)).c_str());
-    return frames > 0 ? frames : 0;
+    const std::string val = valueOf(line.substr(eq + 1));
+    return isNumber(val) ? std::atoi(val.c_str()) : 0;
   }
 
   return 0;
@@ -296,14 +335,26 @@ void R77Hardware::applyClocksForPlaying(bool playing)
 
   // Nei menu non si sale mai sopra la scelta da gioco: chi ha messo 912 per
   // stare fresco vuole 480 nei menu, non ritrovarsi piu' in alto di prima.
-  applyCpu(full ? cached.cpuKHz
-                : std::min(cached.cpuIdleKHz, cached.cpuKHz));
+  int cpu = full ? cached.cpuKHz : std::min(cached.cpuIdleKHz, cached.cpuKHz);
 
   // Stessa logica per la GPU. Nei menu non c'e' niente che la impegni, quindi
   // scende al gradino piu' basso previsto dal menu e risale appena riparte
   // l'emulazione. Anche qui non si supera mai la scelta da gioco.
-  applyGpu(full ? cached.gpuMHz
-                : std::min(GPU_IDLE_MHZ, cached.gpuMHz));
+  int gpu = full ? cached.gpuMHz : std::min(GPU_IDLE_MHZ, cached.gpuMHz);
+
+  // Finche' non comincia un gioco non si va oltre le frequenze con cui la
+  // console si accende: una scelta che la blocca si deve poter cambiare dal
+  // lanciatore, anche con "same as game", senza portare la scheda su un PC.
+  static bool played = false;
+  played = played || playing;
+  if(!played)
+  {
+    cpu = std::min(cpu, CPU_DEFAULT_KHZ);
+    gpu = std::min(gpu, GPU_BOOT_MHZ);
+  }
+
+  applyCpu(cpu);
+  applyGpu(gpu);
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
@@ -476,9 +527,17 @@ bool R77Hardware::applyDram(int mhz, std::string& error)
   if(fd < 0) { error = "cannot open the microSD"; return false; }
 
   // Quello che c'e' adesso, per rimetterlo se la scrittura va male: finche' la
-  // console e' accesa c'e' ancora modo di salvare la scheda.
+  // console e' accesa c'e' ancora modo di salvare la scheda. Se non si riesce a
+  // leggerlo non si scrive niente; a meno che non sia gia' l'avvio a meta' di un
+  // tentativo di prima: li' c'e' solo da guadagnare.
   std::vector<char> before(image.size());
   const bool haveBefore = readBack(fd, before);
+  if(!haveBefore && !bootIsBroken)
+  {
+    close(fd);
+    error = "cannot read the card";
+    return false;
+  }
 
   const auto put = [fd](const std::vector<char>& data) {
     if(lseek(fd, UBOOT_OFFSET, SEEK_SET) != UBOOT_OFFSET) return false;
@@ -498,14 +557,27 @@ bool R77Hardware::applyDram(int mhz, std::string& error)
     return readBack(fd, check) && check == data;
   };
 
-  bool ok = (haveBefore && before == image) || put(image);
-  if(!ok)
+  const bool ok = (haveBefore && before == image) || put(image);
+  if(ok)
   {
-    error = "card error";
-    if(haveBefore && !put(before))
-      error = "card error, leave it on";
+    writtenDram = mhz;
+    bootIsBroken = false;
+  }
+  else
+  {
+    // Rimettere quello che c'era non basta, se quello che c'era era gia'
+    // l'avvio a meta' di un tentativo di prima
+    if(!haveBefore || !put(before))
+      bootIsBroken = true;
+    error = bootIsBroken ? "card error, leave it on" : "card error";
   }
 
   close(fd);
   return ok;
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+bool R77Hardware::bootBroken()
+{
+  return bootIsBroken;
 }
