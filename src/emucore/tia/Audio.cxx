@@ -82,18 +82,19 @@ void Audio::createSample()
 }
 
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-void Audio::addSample(uInt8 sample0, uInt8 sample1)
+void Audio::addSample(uInt8 sample0, uInt8 sample1, bool replay)
 {
   if(!myAudioQueue) return;
 
   // SpeakJet/AtariVox speech, mixed additively. nextSample() is 0 when
   // no AtariVox is attached, leaving TIA audio bit-identical. Called once
-  // per output sample so the chip advances with emulated time.
-  const float speech = SpeakJetMixer::nextSample();
-  const auto mixSpeech = [speech](Int16 tia) {
+  // per output sample so the chip advances with emulated time; samples
+  // replayed from a saved state are not new time, so the chip stays put.
+  const float speech = replay ? 0.0F : SpeakJetMixer::nextSample();
+  const auto mixSpeech = [speech, replay](Int16 tia) {
     // Gain, soft knee, TIA ducking and soft clamp live in the mixer;
     // with no speech this returns the TIA sample bit-identical.
-    return SpeakJetMixer::mix(tia, speech);
+    return replay ? tia : SpeakJetMixer::mix(tia, speech);
   };
 
   if(myAudioQueue->isStereo()) {
@@ -179,7 +180,7 @@ bool Audio::load(Serializer& in)
       const uInt8 sample0 = sample & 0x0f;
       const uInt8 sample1 = sample >> 4;
 
-      addSample(sample0, sample1);
+      addSample(sample0, sample1, true);
     }
   #endif
   }

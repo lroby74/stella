@@ -59,7 +59,7 @@ class Audio : public Serializable
 
   private:
     void createSample();
-    void addSample(uInt8 sample0, uInt8 sample1);
+    void addSample(uInt8 sample0, uInt8 sample1, bool replay = false);
 
   private:
     shared_ptr<AudioQueue> myAudioQueue;

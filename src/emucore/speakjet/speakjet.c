@@ -2698,6 +2698,8 @@ void sj_set_output(sj_chip *sj, int mode) {
 
 int sj_get_output(const sj_chip *sj) { return sj->output; }
 
+bool sj_idle(const sj_chip *sj) { return !(sj->sounding || sj->count > 0 || sj->speaking || scp_audible(sj)); }
+
 bool sj_render(sj_chip *sj, float *buf, size_t n) {
   const double step = RATE / SJ_SAMPLE_RATE;
   bool sounding = sj->sounding || sj->count > 0 || scp_audible(sj);

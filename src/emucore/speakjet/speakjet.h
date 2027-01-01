@@ -51,7 +51,10 @@ extern "C" {
  * second"; measured, 8015 to 8040), but holds each until the next, which puts
  * images of the sound up to 20kHz and more; the output is at a rate that
  * carries them */
-#define SJ_SAMPLE_RATE 48000
+/* RetroN 77 local change: 31440 instead of the library's 48000. Stella asks for one sample per TIA sample, two per
+ * scanline (262 * 2 * 60 for NTSC), and resamples the mix to the sound card's rate itself. At this rate the chip gives
+ * exactly one sample per TIA sample, with a third less work and well above the 4 kHz its clean output carries */
+#define SJ_SAMPLE_RATE 31440
 
 /* the size of the input buffer, in bytes, and the level above which the
  * Buffer Half Full status line is set. from the manual */
@@ -90,6 +93,10 @@ bool sj_speaking(const sj_chip *sj);
 
 /* bytes in the input buffer, including the command that is executing */
 int sj_buffered(const sj_chip *sj);
+
+/* RetroN 77 local addition: true when there is nothing to render - no command waiting, no sound playing, and no tone or
+ * noise left on by control mode (SCP), which does not go through the input buffer */
+bool sj_idle(const sj_chip *sj);
 
 /* reset the chip as though the reset line had been cycled: the buffer is
  * cleared and the controls return to their defaults. the sound already

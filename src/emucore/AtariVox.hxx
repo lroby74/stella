@@ -48,10 +48,12 @@ class AtariVox : public SaveKey
       @param portname   Name of the serial port used for reading and writing
       @param eepromfile The file containing the EEPROM data
       @param callback   Called to pass messages back to the parent controller
+      @param joystick   Also answer as a joystick on the same jack. Not for a
+                        QuadTari slot, where the joysticks have their own
     */
     AtariVox(Jack jack, const Event& event, const System& system,
              const string& portname, const FSNode& eepromfile,
-             const onMessageCallback& callback);
+             const onMessageCallback& callback, bool joystick = true);
     ~AtariVox() override;
 
   public:
@@ -93,6 +95,17 @@ class AtariVox : public SaveKey
     */
     void reset() override;
 
+    /**
+      Loads the current state of this controller from the given Serializer.
+      The speech chip is not part of a state: what it was saying belongs to
+      the time we are leaving, so it is dropped (volume, speed, pitch and
+      bend stay, since a game usually sets them only once).
+
+      @param in The serializer device to load from.
+      @return The result of the load.  True on success, false on failure.
+    */
+    bool load(Serializer& in) override;
+
     string about(bool swappedPorts) const override {
       return Controller::about(swappedPorts) + myAboutString;
     }
@@ -106,9 +119,10 @@ class AtariVox : public SaveKey
     // bytes directly to it
     unique_ptr<SerialPort> mySerialPort;
 
-    // Joystick underneath (Arena branch idea): on RetroN 77 the right
-    // port is an emulated AtariVox for every game, so directions/fire
+    // Joystick underneath (Arena branch idea): on RetroN 77 the emulated
+    // AtariVox takes the place of the second joystick, so directions/fire
     // must keep working; pin 3 stays joystick-left until I2C is used.
+    // Empty in a QuadTari slot.
     unique_ptr<Joystick> myJoystick;
 
     // Emulated SpeakJet chip (additive: the serial port path above is

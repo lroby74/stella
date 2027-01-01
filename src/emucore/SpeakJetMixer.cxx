@@ -34,7 +34,19 @@ namespace {
   float pullChipSample()
   {
     float s = 0.0F;
-    if(theChip) theAudible = sj_render(theChip, &s, 1);
+    if(theChip)
+    {
+      theAudible = sj_render(theChip, &s, 1);
+      // Speech shares one sample stream with the TIA: a value that is not
+      // a number would silence the game until the next ROM. Whatever the
+      // reason, restart the chip instead.
+      if(!std::isfinite(s))
+      {
+        sj_power_on(theChip);
+        theAudible = false;
+        s = 0.0F;
+      }
+    }
     return s;
   }
 
@@ -50,20 +62,25 @@ namespace {
 void SpeakJetMixer::attach(sj_chip* chip)
 {
   theChip = chip;
-  thePhase = 0.0;
-  thePrimed = false;
-  theAudible = false;
-  theEnvelope = 0.0F;
+  restart();
 }
 
 void SpeakJetMixer::detach(sj_chip* chip)
 {
-  if(theChip == chip) {
+  if(theChip == chip)
+  {
     theChip = nullptr;
-    thePrimed = false;
-    theAudible = false;
-    theEnvelope = 0.0F;
+    restart();
   }
+}
+
+void SpeakJetMixer::restart()
+{
+  thePhase = 0.0;
+  thePrev = theCurr = 0.0F;
+  thePrimed = false;
+  theAudible = false;
+  theEnvelope = 0.0F;
 }
 
 void SpeakJetMixer::setSampleRate(uInt32 rate)
@@ -75,27 +92,22 @@ float SpeakJetMixer::nextSample()
 {
   if(!theChip) return 0.0F;
 
-  // Build 8: skip the render while the chip is mute. Rendering every
-  // sample at 48 kHz (48-tap sinc, double precision) cost real CPU
-  // even between phrases -- and, before this build, in every game
-  // whose right joystick had been converted to an AtariVox
-  // (Draconian on hardware, 18/12/2026: clearly worse than the
-  // pre-AtariVox build). Mute means: nothing buffered, not speaking,
-  // last render produced no sound, and no interpolation tail left.
-  // READY/half-full depend only on the input buffer, so detection is
-  // untouched; the first written byte makes sj_buffered() non-zero
-  // and rendering resumes, tail included (we keep rendering until
-  // sj_render reports silence and prev/curr are both zero). The
-  // ducking envelope still decays so the TIA level recovers.
-  if(sj_buffered(theChip) == 0 && !sj_speaking(theChip) &&
-     !theAudible &&
+  // Skip the render while the chip is mute, or every game with an AtariVox
+  // would pay for it all the time. Mute means: nothing buffered, nothing
+  // sounding (control mode sounds included), last render produced no sound,
+  // and no interpolation tail left. READY/half-full depend only on the
+  // input buffer, so detection is untouched; the first written byte makes
+  // the chip busy and rendering resumes, tail included. The ducking
+  // envelope still decays so the TIA level recovers.
+  if(sj_idle(theChip) && !theAudible &&
      (!thePrimed || (thePrev == 0.0F && theCurr == 0.0F)))
   {
     decayEnvelope();
     return 0.0F;
   }
 
-  if(!thePrimed) {
+  if(!thePrimed)
+  {
     thePrev = pullChipSample();
     theCurr = pullChipSample();
     thePhase = 0.0;
@@ -105,8 +117,8 @@ float SpeakJetMixer::nextSample()
   const float out = thePrev +
     static_cast<float>(thePhase) * (theCurr - thePrev);
 
-  // Envelope for ducking: ~10 ms attack, ~100 ms release at 48 kHz,
-  // scaled by the actual playback rate.
+  // Envelope for ducking: the time constants are 1/480 s (attack) and
+  // 1/48 s (release)
   const float mag = std::fabs(out);
   const float attack = 480.0F / static_cast<float>(theRate);
   const float release = 48.0F / static_cast<float>(theRate);
@@ -114,11 +126,12 @@ float SpeakJetMixer::nextSample()
                  (mag > theEnvelope ? attack : release);
   if(theEnvelope < 1e-5F) theEnvelope = 0.0F;
 
-  // Advance by chip-rate / playback-rate chip samples per output sample.
-  // At 48000 Hz (RetroN 77) this is exactly 1.0: no resampling artefacts.
+  // Advance by chip-rate / TIA-rate chip samples per TIA sample: exactly 1
+  // for NTSC, 31440 / 31200 for PAL.
   thePhase += static_cast<double>(SJ_SAMPLE_RATE) /
               static_cast<double>(theRate);
-  while(thePhase >= 1.0) {
+  while(thePhase >= 1.0)
+  {
     thePhase -= 1.0;
     thePrev = theCurr;
     theCurr = pullChipSample();
@@ -131,21 +144,21 @@ Int16 SpeakJetMixer::mix(Int16 tia, float speech)
   // No speech and envelope fully decayed: bit-identical TIA.
   if(speech == 0.0F && theEnvelope == 0.0F) return tia;
 
-  // Duck the TIA towards its centre (the resistor tables are unipolar,
-  // 0..32767) while speech is active, so the voice sits on top instead
-  // of fighting the game audio for the same headroom.
+  // Turn the TIA down while speech is active, so the voice sits on top
+  // instead of fighting the game audio for the same headroom. The TIA
+  // tables are unipolar and silence is 0, so this is a plain scaling:
+  // turning it down towards the middle of the range would add a DC step
+  // to every phrase, heard as a thump.
   float duck = theEnvelope * 6.0F;
   if(duck > 1.0F) duck = 1.0F;
   duck *= DUCK_MAX;
-  const float tiaDucked = 16384.0F +
-    (static_cast<float>(tia) - 16384.0F) * (1.0F - duck);
+  const float tiaDucked = static_cast<float>(tia) * (1.0F - duck);
 
   const float voice = softKnee(speech * SPEECH_SCALE,
                                SPEECH_KNEE, SPEECH_KNEE_SLOPE);
 
   // Soft-clamp the sum: loud TIA peaks coinciding with speech peaks
-  // saturate gently instead of hard-clipping (the disturbance heard
-  // in build 3).
+  // saturate gently instead of hard-clipping.
   float v = softKnee(tiaDucked + voice, TOTAL_KNEE, TOTAL_KNEE_SLOPE);
   if(v > 32767.0F) v = 32767.0F;
   if(v < -32768.0F) v = -32768.0F;

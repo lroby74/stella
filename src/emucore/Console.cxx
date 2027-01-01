@@ -767,7 +767,10 @@ void Console::initializeAudio()
       ? 50.0F
       : myOSystem.settings().getFloat("speed"));
 
-  SpeakJetMixer::setSampleRate(myAudioSettings.sampleRate());
+  // The chip is asked for one sample per TIA sample, two per scanline: its
+  // clock is the emulated time, not the sound card
+  SpeakJetMixer::setSampleRate(myConsoleTiming == ConsoleTiming::ntsc
+    ? 2 * 262 * 60 : 2 * 312 * 50);
   createAudioQueue();
   myTIA->setAudioQueue(myAudioQueue);
   myTIA->setAudioRewindMode(myOSystem.state().mode() != StateManager::Mode::Off);

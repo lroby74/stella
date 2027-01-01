@@ -25,11 +25,13 @@
 // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 AtariVox::AtariVox(Jack jack, const Event& event, const System& system,
                    const string& portname, const FSNode& eepromfile,
-                   const onMessageCallback& callback)
+                   const onMessageCallback& callback, bool joystick)
   : SaveKey(jack, event, system, eepromfile, callback, Controller::Type::AtariVox),
-    mySerialPort{MediaFactory::createSerialPort()},
-    myJoystick{make_unique<Joystick>(jack, event, system)}
+    mySerialPort{MediaFactory::createSerialPort()}
 {
+  if(joystick)
+    myJoystick = make_unique<Joystick>(jack, event, system);
+
   if(mySerialPort->openPort(portname))
   {
     mySerialOpen = true;
@@ -79,7 +81,7 @@ bool AtariVox::read(DigitalPin pin)
 
       // When using software flow control, only update on a state change
       uInt8 flowCtrl = 0;
-      if(mySerialPort->readByte(flowCtrl))
+      if(mySerialOpen && mySerialPort->readByte(flowCtrl))
         myReadyStateSoftFlow = flowCtrl == 0x11;  // XON
 
       // READY pin is driven as !sj_buffer_half_full(), per SpeakJet docs.
@@ -98,7 +100,7 @@ bool AtariVox::read(DigitalPin pin)
     }
 
     case DigitalPin::Three:
-      if(mySerialOpen || SaveKey::eepromInUse())
+      if(mySerialOpen || !myJoystick || SaveKey::eepromInUse())
         return SaveKey::read(pin);
       return myJoystick->read(pin);
 
@@ -164,7 +166,7 @@ void AtariVox::clockDataIn(bool value)
       else
       {
         const uInt8 data = ((myShiftRegister >> 1) & 0xff);
-        mySerialPort->writeByte(data);
+        if(mySerialOpen) mySerialPort->writeByte(data);
         if(mySpeakJet) sj_write_byte(mySpeakJet, data);
       }
       myShiftRegister = 0;
@@ -178,5 +180,36 @@ void AtariVox::clockDataIn(bool value)
 void AtariVox::reset()
 {
   myLastDataWriteCycle = 0;
+  myShiftCount = 0;
+  myShiftRegister = 0;
+
+  // A system reset is a power-on, and the AtariVox is powered by the jack:
+  // whatever the game wrote while its TV format was being detected is gone
+  if(mySpeakJet)
+  {
+    sj_power_on(mySpeakJet);
+    SpeakJetMixer::restart();
+  }
   SaveKey::reset();
+}
+
+// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+bool AtariVox::load(Serializer& in)
+{
+  if(!SaveKey::load(in))
+    return false;
+
+  myLastDataWriteCycle = 0;
+  myShiftCount = 0;
+  myShiftRegister = 0;
+  if(mySpeakJet && !sj_idle(mySpeakJet))
+  {
+    sj_controls controls{};
+    sj_get_controls(mySpeakJet, &controls);
+    controls.pending_code = -1;
+    sj_power_on(mySpeakJet);
+    sj_set_controls(mySpeakJet, &controls);
+    SpeakJetMixer::restart();
+  }
+  return true;
 }
