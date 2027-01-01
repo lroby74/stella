@@ -54,7 +54,9 @@ extern "C" {
 /* RetroN 77 local change: 31440 instead of the library's 48000. Stella asks for one sample per TIA sample, two per
  * scanline (262 * 2 * 60 for NTSC), and resamples the mix to the sound card's rate itself. At this rate the chip gives
  * exactly one sample per TIA sample, with a third less work and well above the 4 kHz its clean output carries */
+#ifndef SJ_SAMPLE_RATE /* -DSJ_SAMPLE_RATE=48000 for the library's own tests */
 #define SJ_SAMPLE_RATE 31440
+#endif
 
 /* the size of the input buffer, in bytes, and the level above which the
  * Buffer Half Full status line is set. from the manual */

@@ -350,6 +350,8 @@ struct sj_chip {
   bool aplain; /* 0.5.0: the playing allophone is a plain vowel (IY..UW) */
   double wander; /* an FX_WANDER part's slow pitch drift, a fraction */
   double vprev; /* the output's last tick */
+  int vgfor; double vg; /* the gain of a Volume, and which one it is (the Volume plus one; 0: none yet) */
+  float nrf, nrw; double nrr, nrc, nrg; /* the noise resonance, and the centre and bandwidth it is for */
   double bed; /* the output's change per tick, smoothed, for the effects' bed */
   bool vbed;      /* 0.5.4: a voiced effect part (not all-tones, not smoothed) is playing: the bed doubles */
   double bedhold; /* the signal's magnitude, peak-held (decay 0.02 s): the bed follows it, not the instant (227 B7's quiet passage holds -30 dB on the chip) */
@@ -377,7 +379,7 @@ struct sj_chip {
   double held, heldpos;
   double z[2];
   int output;         /* SJ_OUTPUT_CLEAN or SJ_OUTPUT_ATARIVOX */
-  double ring[64];    /* clean output: the last chip samples, for the interpolator */
+  float ring[128];    /* clean output: the last 64 chip samples, twice, for the interpolator */
   long ringw;         /* chip samples produced so far */
   double cpos;        /* the chip time (in chip samples) of the next clean output sample */
   long lastsnd;       /* the newest chip sample at which the chip was sounding (the clean output drains to it) */
@@ -510,6 +512,7 @@ void sj_seed(sj_chip *sj, uint32_t seed) {
 void sj_reset(sj_chip *sj) {
   sj->head = sj->count = 0;
   sj->executing = 0;
+  sj->ahead = 0; /* local fix: a command already read ahead is not in the buffer any more */
   sj->pending_code = -1;
   reset_controls(sj);
 }
@@ -524,9 +527,7 @@ int sj_command_size(uint8_t code) {
 
 static bool scp_byte(sj_chip *sj, uint8_t c);
 
-bool sj_write(sj_chip *sj, uint8_t code, uint8_t data) {
-  if (sj_command_size(code) == 1 && scp_byte(sj, code))
-    return true;
+static bool enqueue(sj_chip *sj, uint8_t code, uint8_t data) {
   const int n = sj_command_size(code);
   if (sj->count + n > SJ_BUFFER_SIZE)
     return false;
@@ -537,19 +538,27 @@ bool sj_write(sj_chip *sj, uint8_t code, uint8_t data) {
   return true;
 }
 
+bool sj_write(sj_chip *sj, uint8_t code, uint8_t data) {
+  if (sj_command_size(code) == 1 && scp_byte(sj, code))
+    return true;
+  return enqueue(sj, code, data);
+}
+
 bool sj_write_byte(sj_chip *sj, uint8_t byte) {
   if (sj->pending_code >= 0) {
     const uint8_t code = (uint8_t)sj->pending_code;
     sj->pending_code = -1;
     return sj_write(sj, code, byte);
   }
-  if (sj->scp || sj->esc)
-    return sj_write(sj, byte, 0); /* control mode's characters are single bytes */
+  /* control mode's characters are single bytes, whatever they would be outside it. local fix: what control mode leaves to
+   * the MSA is framed as usual; a two byte command after a "\\" went in at once with 0 for its data byte (Volume 0) */
+  if ((sj->scp || sj->esc || byte == '\\') && scp_byte(sj, byte))
+    return true;
   if (sj_command_size(byte) == 2) {
     sj->pending_code = byte;
     return true;
   }
-  return sj_write(sj, byte, 0);
+  return enqueue(sj, byte, 0);
 }
 
 /* one serial byte for the SCP module, which watches every byte: true if it took the byte. Registers 0-5 take 0 to
@@ -729,40 +738,52 @@ static double sj_sin2pi(double x) {
     x = 0.5 - x;
   else if (x < -0.25)
     x = -0.5 - x; /* [-0.25, 0.25] */
+  /* local change: the same series with its coefficients worked out beforehand. A division takes the Cortex-A7 some thirty
+   * cycles, and this ran nine of them for every tone of every tick */
   const double y = 2.0 * M_PI * x, y2 = y * y;
-  double term = y, sum = y;
-  for (int n = 1; n <= 9; n++) { /* to y^19: under 1e-15 at pi/2 */
-    term *= -y2 / ((2.0 * n) * (2.0 * n + 1.0));
-    sum += term;
-  }
-  return sum;
+  static const double c[9] = {-1.0 / 6.0, 1.0 / 120.0, -1.0 / 5040.0, 1.0 / 362880.0, -1.0 / 39916800.0,
+                              1.0 / 6227020800.0, -1.0 / 1307674368000.0, 1.0 / 355687428096000.0,
+                              -1.0 / 121645100408832000.0}; /* to y^19: under 1e-15 at pi/2 */
+  double sum = c[8];
+  for (int n = 7; n >= 0; n--)
+    sum = sum * y2 + c[n];
+  return y + y * y2 * sum;
 }
 
 static double sj_exp(double x) {
   if (x < -700.0)
     return 0.0;
-  const double k = floor(x / M_LN2 + 0.5), r = x - k * M_LN2; /* |r| <= ln2 / 2 */
-  double term = 1.0, sum = 1.0;
-  for (int n = 1; n <= 15; n++) {
-    term *= r / n;
-    sum += term;
-  }
+  const double k = floor(x * (1.0 / M_LN2) + 0.5), r = x - k * M_LN2; /* |r| <= ln2 / 2 */
+  static const double inv[16] = {1.0, 1.0, 1.0 / 2.0, 1.0 / 3.0, 1.0 / 4.0, 1.0 / 5.0, 1.0 / 6.0, 1.0 / 7.0, 1.0 / 8.0,
+                                 1.0 / 9.0, 1.0 / 10.0, 1.0 / 11.0, 1.0 / 12.0, 1.0 / 13.0, 1.0 / 14.0, 1.0 / 15.0};
+  double sum = 1.0;
+  for (int n = 15; n >= 1; n--)
+    sum = 1.0 + sum * r * inv[n];
   return ldexp(sum, (int)k);
 }
 
 static double sj_log(double x) {
   int e;
   const double m = frexp(x, &e), s = (m - 1.0) / (m + 1.0), s2 = s * s; /* m in [0.5, 1): |s| <= 1/3 */
-  double term = s, sum = s;
-  for (int n = 1; n <= 15; n++) {
-    term *= s2;
-    sum += term / (2.0 * n + 1.0);
-  }
-  return 2.0 * sum + e * M_LN2;
+  static const double inv[16] = {1.0, 1.0 / 3.0, 1.0 / 5.0, 1.0 / 7.0, 1.0 / 9.0, 1.0 / 11.0, 1.0 / 13.0, 1.0 / 15.0,
+                                 1.0 / 17.0, 1.0 / 19.0, 1.0 / 21.0, 1.0 / 23.0, 1.0 / 25.0, 1.0 / 27.0, 1.0 / 29.0, 1.0 / 31.0};
+  double sum = inv[15];
+  for (int n = 14; n >= 0; n--)
+    sum = sum * s2 + inv[n];
+  return 2.0 * s * sum + e * M_LN2;
 }
 
-/* the master volume: measured on AW, 16 to 127 is only 6 dB */
-static double volume_gain(const sj_chip *sj) {
+/* the master volume: measured on AW, 16 to 127 is only 6 dB. local change: computed when the Volume changes, not every tick */
+static double volume_gain_of(const sj_chip *sj);
+static double volume_gain(sj_chip *sj) {
+  if (sj->vgfor != sj->volume + 1) {
+    sj->vgfor = sj->volume + 1;
+    sj->vg = volume_gain_of(sj);
+  }
+  return sj->vg;
+}
+
+static double volume_gain_of(const sj_chip *sj) {
   /* measured on both units at Pitch 20 (VoxProbe 6): Volume 16 is 15 dB under
    * 32, and from 32 up the level barely moves */
   static const double db[5] = {-15.5, -1.3, -1.1, 0.0, 2.2};
@@ -2138,16 +2159,20 @@ static void read_ahead(sj_chip *sj) {
     const double before = speed_factor(sj, sj->effect);
     sj->speed = data > 127 ? 127 : data;
     const double scale = speed_factor(sj, sj->effect) / before;
-    int total = 0;
+    /* local fix: what is left of the sound after this tick, not the length of these segments - with Repeat they are only
+     * the last copy, while stick counts from the first: the level ramp below got a negative length, and a division by
+     * zero (silence until power-on) when another sound followed */
+    int left = -sj->tick;
     for (int k = 0; k < sj->nseg; k++) {
       segment *g = &sj->seg[k];
       if (k == sj->cur)
         g->ticks = sj->tick + 1 + (int)((g->ticks - sj->tick - 1) * scale + 0.5);
       else if (k > sj->cur)
         g->ticks = g->ticks * scale < 1.0 ? 1 : (int)(g->ticks * scale + 0.5);
-      total += g->ticks;
+      if (k >= sj->cur)
+        left += g->ticks;
     }
-    sj->stotal = total;
+    sj->stotal = sj->stick + left;
   } else
     return;
   sj->ahead = 2;
@@ -2276,6 +2301,7 @@ static void forget_context(sj_chip *sj) {
   sj->paused = false;
   sj->last_nge = sj->after_velar = sj->after_vstop = sj->after_velar2 = sj->after_kvelar = sj->last_nasal = false;
   sj->xon = false;
+  sj->fslon = 0; /* local fix: nor do an effect's tones leap from the last effect's */
 }
 
 static double tick(sj_chip *sj) {
@@ -2489,9 +2515,11 @@ static double tick(sj_chip *sj) {
     /* FX_WANDER: 252 M0's tone drifts about +-1.5 % over tens of ms on both units: white noise through a one-pole low-pass */
     sj->wander += (WANDER_DEPTH / (0.57735 * sqrt(WANDER_RATE / 2.0)) * rndj(sj) - sj->wander) * WANDER_RATE; /* the input scaled so the drift's rms is WANDER_DEPTH */
     sj->am += (AM_DEPTH / (0.57735 * sqrt(AM_RATE / 2.0)) * rndj(sj) - sj->am) * AM_RATE;
-    /* plain tones (the effects) */
+    /* plain tones (the effects). local fix: not a voiced speech sound at Pitch 0 - the manual: "a value of 0 = 0 Hz and
+     * thusly, will not actually vocalize"; its formants came out here as steady whistles */
+    const bool mute = s->voiced && !sj->effect;
     for (int k = 0; k < NTONE; k++) {
-      if (f.f[k] > 0.0f && f.a[k] > 0.0f)
+      if (!mute && f.f[k] > 0.0f && f.a[k] > 0.0f)
         v += f.a[k] / 128.0 * 0.6 * f.lv * sj_sin2pi(sj->phase[k]);
       sj->phase[k] += f.f[k] * (1.0 + (s->flags & FX_WANDER ? sj->wander : 0.0)) / NOMINAL;
     }
@@ -2520,8 +2548,16 @@ static double tick(sj_chip *sj) {
      * a tone; FF is flat to 4 kHz, the others resonate from WH's 800 Hz to
      * SE's 4 kHz). the gain holds the
      * output power at the input's whatever the band (the AR(2) variance) */
-    const double r = sj_exp(-M_PI * (f.nw > 10.0f ? f.nw : 10.0) / RATE), c = sj_sin2pi(nf / RATE + 0.25);
-    const double r2 = r * r, g = sqrt((1.0 - r2) * ((1.0 + r2) * (1.0 + r2) - 4.0 * r2 * c * c) / (1.0 + r2));
+    /* local change: most noises keep their band for the whole sound, so its constants are kept too */
+    if ((float)nf != sj->nrf || f.nw != sj->nrw || sj->nrg == 0.0 || (s->flags & FX_NSWEEP)) {
+      sj->nrf = (float)nf;
+      sj->nrw = f.nw;
+      sj->nrr = sj_exp(-M_PI * (f.nw > 10.0f ? f.nw : 10.0) / RATE);
+      sj->nrc = sj_sin2pi(nf / RATE + 0.25);
+      const double q2 = sj->nrr * sj->nrr;
+      sj->nrg = sqrt((1.0 - q2) * ((1.0 + q2) * (1.0 + q2) - 4.0 * q2 * sj->nrc * sj->nrc) / (1.0 + q2));
+    }
+    const double r = sj->nrr, c = sj->nrc, r2 = r * r, g = sj->nrg;
     /* FX_BUZZ: the noise minus itself one period of the part's pulse rate ago (Pitch plus its offset, ceil(8000 /
      * rate) ticks) at 0.5: notches every rate Hz in an otherwise flat noise, the power kept (232 C2's late burst, unit B:
      * broadband heat dimming just under every ~485 Hz; an impulse train made bright lines with dark gaps instead) */
@@ -2588,10 +2624,13 @@ static double tick(sj_chip *sj) {
   if (s->gate > 0 && !(s->flags & FX_NSWEEP) && sj->tick % s->gate >= (s->gate * 69) / 100)
     v *= 0.02; /* the gate's off part is the last 31 %% of the period, 34 dB down (229 B9: a 3.6 ms drop every 11.5 ms on every take) */
   double fg = lrg;
-  double gw = 0.0, ga = 0.0; /* 0.5.0: the tones' glide rate, Hz/ms, level-weighted */
-  for (int k = 0; k < NTONE; k++)
-    if (f.a[k] > 0.0f) { gw += f.a[k] * fabs((double)s->to.f[k] - s->from.f[k]); ga += f.a[k]; }
-  const double gr = (ga > 0.0 && s->ticks > 1) ? gw / ga / (s->ticks / 8.026) : 0.0; /* 0.5.0: the fades' gain - the chip's bed doesn't follow them (220 B0, every pure-tone effect) */
+  double gr = 0.0;
+  if (GLIDE_BED > 0.0) { /* local change: nothing to work out while GLIDE_BED is 0 */
+    double gw = 0.0, ga = 0.0; /* 0.5.0: the tones' glide rate, Hz/ms, level-weighted */
+    for (int k = 0; k < NTONE; k++)
+      if (f.a[k] > 0.0f) { gw += f.a[k] * fabs((double)s->to.f[k] - s->from.f[k]); ga += f.a[k]; }
+    gr = (ga > 0.0 && s->ticks > 1) ? gw / ga / (s->ticks / 8.026) : 0.0; /* 0.5.0: the fades' gain - the chip's bed doesn't follow them (220 B0, every pure-tone effect) */
+  }
   if (s->flags & FX_DECAY)
     fg *= sj_exp(-T.decay_db * t / 20.0 * M_LN10);
   if (s->flags & FX_FADE)
@@ -2607,10 +2646,10 @@ static double tick(sj_chip *sj) {
       v *= sj->pon ? PON_FLOOR + (1.0 - PON_FLOOR) * sj->stick / att : (double)sj->stick / att;
     if (sj->attack_from > 0 && sj->stick >= sj->attack_from && sj->stick - sj->attack_from < att)
       v *= (double)(sj->stick - sj->attack_from) / att;
-    if (sj->stotal - sj->stick < rel) {
+    if (rel > 0 && sj->stotal - sj->stick < rel) {
       v *= (double)(sj->stotal - sj->stick) / rel; fg *= (double)(sj->stotal - sj->stick) / rel;
     }
-    sj->bedk = sqrt(1.0 + GLIDE_BED * gr) / (fg > 0.1 ? fg : 0.1);
+    sj->bedk = (GLIDE_BED > 0.0 ? sqrt(1.0 + GLIDE_BED * gr) : 1.0) / (fg > 0.1 ? fg : 0.1);
     if (sj->stick >= sj->onset_from && sj->stick < sj->onset_from + sj->onset)
       v *= sj->onset_gain;
     if (sj->onset_from > 0 && sj->stick >= sj->onset_from)
@@ -2668,7 +2707,9 @@ static double tick(sj_chip *sj) {
 #define RS_HALF 24
 #define RS_PH 128
 #define RS_CUT 0.95
-static double rs_tab[RS_PH + 1][2 * RS_HALF];
+/* local change: single precision, and the chip's samples kept twice so that the window is always one piece: the loop over
+ * the taps is then four at a time on NEON. The table also fits the Cortex-A7's 32 KB data cache */
+static float rs_tab[RS_PH + 1][2 * RS_HALF];
 static bool rs_ready = false;
 static void rs_init(void) {
   if (rs_ready)
@@ -2680,7 +2721,7 @@ static void rs_init(void) {
       const double x = M_PI * RS_CUT * d;
       const double sinc = x == 0.0 ? 1.0 : sin(x) / x;
       const double w = 0.42 + 0.5 * cos(M_PI * d / RS_HALF) + 0.08 * cos(2.0 * M_PI * d / RS_HALF); /* Blackman over +-RS_HALF */
-      rs_tab[p][k] = RS_CUT * sinc * (fabs(d) < RS_HALF ? w : 0.0);
+      rs_tab[p][k] = (float)(RS_CUT * sinc * (fabs(d) < RS_HALF ? w : 0.0));
     }
   }
   rs_ready = true;
@@ -2710,7 +2751,7 @@ bool sj_render(sj_chip *sj, float *buf, size_t n) {
     for (size_t i = 0; i < n; i++) {
       const long base = (long)floor(sj->cpos); /* the sample just before the output time */
       while (sj->ringw <= base + RS_HALF) {
-        sj->ring[sj->ringw & 63] = tick(sj);
+        sj->ring[sj->ringw & 63] = sj->ring[(sj->ringw & 63) + 64] = (float)tick(sj);
         if (sj->sounding || sj->count > 0 || scp_audible(sj))
           sj->lastsnd = sj->ringw;
         sj->ringw++;
@@ -2718,13 +2759,12 @@ bool sj_render(sj_chip *sj, float *buf, size_t n) {
       sounding = sounding || base <= sj->lastsnd; /* sounding until the output has reached the last sounding tick */
       const double fr = sj->cpos - (double)base;
       const int p = (int)(fr * RS_PH);
-      const double q = fr * RS_PH - p;
-      double x = 0.0;
-      for (int k = 0; k < 2 * RS_HALF; k++) {
-        const long j = base - RS_HALF + 1 + k;
-        if (j >= 0)
-          x += sj->ring[j & 63] * (rs_tab[p][k] + q * (rs_tab[p + 1][k] - rs_tab[p][k]));
-      }
+      const float q = (float)(fr * RS_PH - p);
+      const float *from = rs_tab[p], *to = rs_tab[p + 1];
+      const float *in = &sj->ring[(base - RS_HALF + 1) & 63]; /* the samples before the first are still zero */
+      float x = 0.0f;
+      for (int k = 0; k < 2 * RS_HALF; k++)
+        x += in[k] * (from[k] + q * (to[k] - from[k]));
       settle(sj, x, sj->lpf[2], sj->lpf[3]);
       buf[i] = (float)(sj->z[1] + sj->lpf[5] * (sj->z[0] - sj->z[1]));
       sj->cpos += step;
